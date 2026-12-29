@@ -338,7 +338,7 @@ python3 -m palamedes prompt-preview --mission mission.json \
 독립 스킬에서도 같은 규칙을 쓰려면 [term_matching.py](../palamedes_sdk/term_matching.py)를
 스킬에 포함하고 `select_techniques(request, rows)`를 호출하세요. 파이썬 표준 라이브러리만
 필요합니다. 호출자가 허용한 분야에서 `domain`, `term`, `cues` 속성이 있는 항목을 넘기면
-분야별로 한 개씩 먼저 고르고 최대 세 개를 돌려줍니다. 예를 들어
+분야별로 한 개씩 먼저 고르고 기본으로 최대 세 개를 돌려줍니다. 예를 들어
 `Skip scenario probabilities and verify the checksum`은 원본 무결성만 고릅니다.
 같은 요청을 비교할 때는 규칙 파일과 용어표 버전, 항목 순서, 분야를 맞추세요.
 기획의 구조화 필드와 제약도 후보에 영향을 줍니다. SDK는 로컬 스킬을 자동으로 읽지 않습니다.
@@ -435,6 +435,29 @@ Python에서 모듈 미리보기와 검토에는 `diagnostic=True`, 기획에는
 진단 검토를 통과한 경우에만 표시됩니다. 원인 확인과 복구 실험은 호스트가 수행합니다.
 
 ### 검토할 기법 수 제한하기
+
+`--expert-candidate-limit`은 요청문에서 찾은 후보 수, `--expert-term-limit`은
+모델 검토를 거쳐 최종 적용할 기법 수의 상한입니다. 두 값 모두 양의 정수입니다.
+기본 검색은 후보를 최대 3개까지 고릅니다. 여러 기법을 함께 검토할 때는 후보
+상한을 늘릴 수 있습니다. 제외 조건은 그대로 적용하고, 관련 기법만 고릅니다.
+
+```sh
+work="$(mktemp -d)"
+printf '%s' '백테스트와 시계열 교차 검증, 확률 예측과 수치 정밀도 오류를 검토해' > "$work/request.txt"
+python3 -m palamedes prompt-preview --module quant --request-file "$work/request.txt" \
+  --expert-candidate-limit 6 --expert-depth 2 --expert-term-limit 2
+```
+
+이 요청에는 Quant 기법 4개가 일치합니다. `D2`에서 네 기법의 의미를 확인한 뒤
+`D2b`에서 최대 2개를 선별합니다. 검토에는 최소 5회, 보정까지 하면 7회가 듭니다.
+미리보기는 모델을 호출하지 않습니다. 상한을 바꾸면 같은 기법이 선택되더라도
+이전 검토 기록을 재사용할 수 없습니다.
+
+기획의 미리보기와 생성에 같은 `expert_candidate_limit`을 넘기세요. 다른 모듈은
+`SelectionContext(candidate_limit=6)`을 `selection`으로 지정하고 미리보기부터
+검토·실행·검증까지 유지합니다. 독립 검색은 `select_techniques(request, rows,
+candidate_limit=6)`을 씁니다. 설치된 스킬에서 지원하면 `terms.py`에
+`--candidate-limit 6`을 지정해 같은 표를 조회할 수 있습니다.
 
 첫 번째 미리보기 예제에 `--expert-term-limit 1`을 추가하면 후보 세 개 중 하나를
 고르는 `D2b` 단계가 생깁니다. 깊이 2에서 기획까지 최소 7회, 보정이 필요하면

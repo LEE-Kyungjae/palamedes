@@ -1,6 +1,7 @@
 """Starter profiles. Hosts can supply their own techniques without changing the core."""
 
 from .expert_prompt import SelectionContext, Technique, expert_prompt, merge_techniques
+from .term_matching import DEFAULT_CANDIDATE_LIMIT
 
 
 _GATE = Technique(
@@ -113,7 +114,7 @@ def planning_techniques(domains=(), catalog=()):
     return domain_techniques("planning", domains, catalog)
 
 
-def planning_selection(mission: dict) -> SelectionContext:
+def planning_selection(mission: dict, *, candidate_limit: int = DEFAULT_CANDIDATE_LIMIT) -> SelectionContext:
     """Recognize paired fields in selected missions and chat handoffs without scanning evidence."""
     def text(value):
         return isinstance(value, str) and bool(value.strip())
@@ -133,7 +134,8 @@ def planning_selection(mission: dict) -> SelectionContext:
             if isinstance(values, (list, tuple)) and values and all(map(text, values)):
                 matches.append((_PROBE, ("next_probe", key)))
                 break
-    return SelectionContext(tuple(matches), restrictions("non_goals"), restrictions("constraints"))
+    return SelectionContext(tuple(matches), restrictions("non_goals"), restrictions("constraints"),
+                            candidate_limit=candidate_limit)
 
 
 def planning_field_advice(mission: dict, request: str) -> tuple[dict, ...]:

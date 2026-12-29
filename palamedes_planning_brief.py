@@ -19,7 +19,8 @@ from palamedes_sdk.expert_domains import (
     domain_techniques, planning_field_advice, planning_selection, planning_techniques,
 )
 from palamedes_sdk.expert_prompt import PromptProfile, applied_guidance, review_shortlist_required
-from palamedes_sdk.expert_prompt import Technique, refine_prompt, verify_refinement
+from palamedes_sdk.expert_prompt import SelectionContext, Technique, refine_prompt, verify_refinement
+from palamedes_sdk.term_matching import DEFAULT_CANDIDATE_LIMIT, validate_candidate_limit
 from palamedes_sdk.modules import (
     JOIN_CONTRACT, Module, Observation, ObservationSet, Outcome, SourcePolicy,
     prepare_observation_inputs, run_module, verify_parent_observations,
@@ -255,6 +256,7 @@ def _planning_inputs(mission_record, plan_scale, planning_stage, context, expert
 def preview_planning_prompt(
     mission_record: dict, *, expert_depth: Optional[int] = None, max_calls: Optional[int] = None,
     techniques: Optional[tuple[Technique, ...]] = None, supporting_domains: tuple[str, ...] = (),
+    expert_candidate_limit: int = DEFAULT_CANDIDATE_LIMIT,
     expert_term_limit: Optional[int] = None, expert_diagnostic: bool = False,
     plan_scale: str = "auto", planning_stage: str = "approval", context: str = "",
     evidence: Optional[Union[Outcome, Observation, ObservationSet]] = None,
@@ -282,7 +284,8 @@ def preview_planning_prompt(
     profile = PromptProfile("planning", *_planning_options(expert_depth, supporting_domains, techniques))
     report = preview_module_prompt(
         profile, _mission_request(mission), depth=expert_depth, reserved_calls=2,
-        max_calls=max_calls, selection=planning_selection(mission), term_limit=expert_term_limit,
+        max_calls=max_calls, selection=planning_selection(mission, candidate_limit=expert_candidate_limit),
+        term_limit=expert_term_limit,
         diagnostic=expert_diagnostic,
     )
     if resume_review is not None:
@@ -302,6 +305,7 @@ def generate_planning_brief(
     planning_stage: str = "approval",
     context: str = "",
     expert_depth: Optional[int] = None,
+    expert_candidate_limit: int = DEFAULT_CANDIDATE_LIMIT,
     expert_term_limit: Optional[int] = None,
     expert_diagnostic: bool = False,
     review_checkpoint: Optional[Callable[[dict], None]] = None,
@@ -346,8 +350,9 @@ def generate_planning_brief(
     module = Module("planning", "2", techniques, execute, verify, supporting_domains=supporting_domains,
                     consumes_observation=evidence is not None and not isinstance(evidence, ObservationSet),
                     consumes_observation_set=isinstance(evidence, ObservationSet), source_policy=source_policy)
+    selection = planning_selection(mission, candidate_limit=expert_candidate_limit)
     outcome = run_module(module, request, inputs, record=record if record is not None else lambda _: None,
-                         enabled=expert_depth != 0, parent=evidence, selection=planning_selection(mission))
+                         enabled=expert_depth != 0, parent=evidence, selection=selection)
     return outcome.output
 
 
@@ -504,6 +509,10 @@ def _verify_guidance(generation, receipt, mission_record):
             or [item.get("term") for item in techniques] != receipt.get("terms")
             or (guidance and (guidance.get("domain") != "planning" or not techniques))):
         raise ValueError("Planning techniques differ from receipt")
+    limit = guidance.get("candidate_limit", DEFAULT_CANDIDATE_LIMIT)
+    validate_candidate_limit(limit)
+    if len(techniques) > limit:
+        raise ValueError("Planning techniques exceed the recorded candidate limit")
     _verify_source_fields(techniques, mission_record)
     if receipt["version"] not in ("1", "2"):
         raise ValueError("Unsupported planning module version")
@@ -701,6 +710,7 @@ def cmd_prompt_preview(args: Any) -> None:
             raise ValueError(f"Cannot read request file: {exc}") from exc
         result = preview_module_prompt(
             PromptProfile(args.module, techniques, domains), request, depth=depth, max_calls=args.max_calls,
+            selection=SelectionContext(candidate_limit=getattr(args, "expert_candidate_limit", DEFAULT_CANDIDATE_LIMIT)),
             term_limit=getattr(args, "expert_term_limit", None),
             diagnostic=getattr(args, "expert_diagnostic", False),
             resume=_read_object(resume_path) if resume_path is not None else None, module_version=version,
@@ -786,6 +796,7 @@ def _planning_command(args):
         plan_scale=getattr(args, "plan_scale", None) or "auto",
         planning_stage=getattr(args, "planning_stage", None) or "approval",
         context=context, expert_depth=depth, expert_term_limit=getattr(args, "expert_term_limit", None),
+        expert_candidate_limit=getattr(args, "expert_candidate_limit", DEFAULT_CANDIDATE_LIMIT),
         expert_diagnostic=getattr(args, "expert_diagnostic", False), techniques=techniques,
         supporting_domains=domains, max_calls=getattr(args, "max_calls", None),
         evidence=evidence, source_policy=_source_policy(args),

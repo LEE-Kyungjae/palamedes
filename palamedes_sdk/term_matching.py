@@ -19,6 +19,12 @@ class _Term(Protocol):
 
 
 _Item = TypeVar("_Item", bound=_Term)
+DEFAULT_CANDIDATE_LIMIT = 3
+
+
+def validate_candidate_limit(limit: int) -> None:
+    if type(limit) is not int or limit < 1:
+        raise ValueError("Expected a positive candidate limit")
 
 
 def _normalized(text: str) -> str:
@@ -137,11 +143,13 @@ def select_techniques(
     request: str,
     techniques: Iterable[_Item],
     *,
+    candidate_limit: int = DEFAULT_CANDIDATE_LIMIT,
     field_match: Optional[Callable[[_Item], bool]] = None,
     non_goals: Iterable[str] = (),
     constraints: Iterable[str] = (),
 ) -> list[_Item]:
     """Rank eligible rows. Callers own domain filtering, row validation and any field evidence."""
+    validate_candidate_limit(candidate_limit)
     text = _normalized(request)
     if not text or _SKIP.search(text) or (_READ_ONLY.search(text) and not _WORK.search(text)):
         return []
@@ -159,9 +167,9 @@ def select_techniques(
         if any(_score(rule, item, restriction=True) < 0 for rule in rules):
             continue
         matches.append((item, score))
-    # Keep one relevant technique per requested domain before filling the three slots.
+    # Cover matching domains first. Wider searches retain the initial order.
     first, rest, seen = [], [], set()
     for item, _ in sorted(matches, key=lambda pair: -pair[1]):
         (rest if item.domain in seen else first).append(item)
         seen.add(item.domain)
-    return (first + rest)[:3]
+    return (first + rest)[:candidate_limit]

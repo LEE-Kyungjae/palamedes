@@ -355,7 +355,7 @@ To share these rules with a standalone skill, bundle
 [term_matching.py](../palamedes_sdk/term_matching.py) and call
 `select_techniques(request, rows)`. It uses only the Python standard library.
 Pass rows from allowed domains with `domain`, `term` and `cues` attributes.
-The matcher returns up to three rows, giving each domain a slot before repeats.
+By default the matcher returns up to three rows, giving each domain a slot before repeats.
 For example, `Skip scenario probabilities and verify the checksum` selects only
 Fixity Check. To compare results, use the same matcher version, catalog, row
 order and domains. Structured Planning fields and restrictions can also affect
@@ -459,6 +459,29 @@ Pass `diagnostic=True` to module preview and preparation, or
 review. The host still needs to test the cause and verify recovery.
 
 ### Limiting the number of techniques
+
+`--expert-candidate-limit` caps the number of local matches. The default is
+three. `--expert-term-limit` caps the final selection during model review.
+Use positive integers. Widening the local search preserves exclusions and
+the order of the original matches. It never fills unused slots.
+
+```sh
+work="$(mktemp -d)"
+printf '%s' '백테스트와 시계열 교차 검증, 확률 예측과 수치 정밀도 오류를 검토해' > "$work/request.txt"
+python3 -m palamedes prompt-preview --module quant --request-file "$work/request.txt" \
+  --expert-candidate-limit 6 --expert-depth 2 --expert-term-limit 2
+```
+
+This request matches four Quant techniques. A review maps all four at `D2`
+and keeps up to two at `D2b`, for five calls or seven with a repair. The
+preview makes no model calls. Changing either limit invalidates a checkpoint
+even if the same terms match.
+
+Use the same `expert_candidate_limit` when previewing and generating a plan.
+For other modules, pass `SelectionContext(candidate_limit=6)` as `selection`
+through preview, review, execution and verification. For local matching,
+call `select_techniques(request, rows, candidate_limit=6)`. If the installed
+skill supports it, use `terms.py --candidate-limit 6` with the same table.
 
 Add `--expert-term-limit 1` to the first preview example to select one of the
 three candidates at `D2b`. At depth 2, planning then takes seven calls, or nine
