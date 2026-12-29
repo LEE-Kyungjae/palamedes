@@ -3828,7 +3828,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--expert-domain", action="append", default=[],
                    help="Include another technique domain, such as collection or quant. Repeat for more.")
     s.add_argument("--expert-catalog", help="Read additional techniques from an expert-terminology TSV.")
-    s.add_argument("--evidence", help="Local module outcome with a verified observation and parent receipts.")
+    s.add_argument("--evidence", action="append",
+                   help="Verified observation, observation set or module outcome. Repeat for multiple sources.")
     s.add_argument("--max-calls", type=int, help="Limit model calls across refinement and both planning steps.")
     s.add_argument("--provider", choices=available_providers, default="codex")
     s.add_argument("--model", default="")

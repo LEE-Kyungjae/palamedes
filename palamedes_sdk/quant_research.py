@@ -10,7 +10,7 @@ from palamedes_observe import fingerprint
 
 from .evidence_modules import _instant, _text
 from .expert_domains import QUANT
-from .modules import Module, Outcome, run_module, verify_receipt_chain
+from .modules import Module, Observation, ObservationSet, Outcome, run_module, verify_receipt_chain
 
 
 @dataclass(frozen=True)
@@ -135,6 +135,10 @@ def _candidates(samples, inputs):
 
 
 def _select(inputs):
+    return tuple(sample["evidence"]["output"] for sample in _selected_samples(inputs))
+
+
+def _selected_samples(inputs):
     baseline, current, cutoff = _window(inputs)
     if not baseline < current <= cutoff:
         raise ValueError("Expected baseline_at < current_at <= cutoff")
@@ -144,7 +148,7 @@ def _select(inputs):
     for sample in inputs["samples"]:
         if sample["recorded_at"] is not None and _instant(_text(sample, "recorded_at")) > cutoff:
             continue
-        event, known, collected, evidence = _checked_sample(sample, metric, subject)
+        event, known, collected, _ = _checked_sample(sample, metric, subject)
         if event not in candidates or collected > cutoff:
             continue
         point_id = _text(sample["point"], "point_id")
@@ -154,17 +158,18 @@ def _select(inputs):
         # A revised value can be public before this host actually obtains it.
         revisions = candidates[event]
         rank = known, collected
-        if rank in revisions and fingerprint(revisions[rank]) != fingerprint(evidence):
+        if rank in revisions and revisions[rank]["evidence"]["receipt_id"] != sample["evidence"]["receipt_id"]:
             raise ValueError("Ambiguous simultaneous metric revisions")
-        revisions[rank] = evidence
+        revisions[rank] = sample
     if any(not rows for rows in candidates.values()):
         raise ValueError("No verified observation available at one or both requested dates")
-    first, last = (rows[max(rows)] for rows in candidates.values())
+    selected = tuple(rows[max(rows)] for rows in candidates.values())
+    first, last = (sample["evidence"]["output"] for sample in selected)
     if any(first.get(key) != last.get(key) for key in ("source_id", "unit", "currency")):
         raise ValueError("Comparison requires the same source, unit and currency")
     if first["evidence_id"] == last["evidence_id"]:
         raise ValueError("Two distinct observations are required")
-    return first, last
+    return selected
 
 
 def _measurement(evidence):
@@ -216,16 +221,43 @@ def compare_quant_observations(
     current_at: str, cutoff: str, record: Callable[[dict], None],
 ) -> Outcome:
     """Use complete revision histories. A prefiltered latest-only series may omit the baseline."""
+    inputs = _comparison_inputs(samples, metric=metric, subject=subject, baseline_at=baseline_at,
+                                current_at=current_at, cutoff=cutoff)
+    return _run_comparison(inputs, record)
+
+
+def _comparison_inputs(samples, *, metric, subject, baseline_at, current_at, cutoff):
     inputs = dict(metric=metric, subject=subject, baseline_at=baseline_at, current_at=current_at, cutoff=cutoff)
     rows = {fingerprint(sample): sample for sample in _candidates(samples, inputs)}
     inputs["samples"] = [rows[key] for key in sorted(rows)]
+    return inputs
+
+
+def _run_comparison(inputs, record):
     module = Module("quant", "comparison/1", QUANT, _compare, _verify)
     return run_module(module, "Point-in-Time Analysis", inputs, record=record)
 
 
 def verify_quant_comparison(result: Outcome, samples: Iterable[MetricSample], **query) -> None:
     """Recompute a saved comparison from its source records without writing receipts."""
+    _replay_inputs(result, samples, query)
+
+
+def _replay_inputs(result, samples, query):
     result.checked_output("quant")
-    replay = compare_quant_observations(samples, record=lambda _: None, **query)
+    inputs = _comparison_inputs(samples, **query)
+    replay = _run_comparison(inputs, record=lambda _: None)
     if result.receipt_id != replay.receipt_id:
         raise ValueError("Quant comparison does not match this series and cutoff")
+    return inputs
+
+
+def comparison_observations(result: Outcome, samples: Iterable[MetricSample], **query) -> ObservationSet:
+    """Replay the comparison and export only the selected baseline and current source claims."""
+    inputs = _replay_inputs(result, samples, query)
+    observations = []
+    for sample in _selected_samples(inputs):
+        outcome = Outcome(**sample["evidence"])
+        packet = outcome.export_observation(parents=[sample["collection_receipt"]])
+        observations.append(Observation.from_dict(packet))
+    return ObservationSet(tuple(observations))

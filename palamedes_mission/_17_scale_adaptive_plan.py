@@ -19,6 +19,7 @@ def _unique_strings(value: Any) -> bool:
 
 def validate_scale_adaptive_planning_brief(
     payload: Dict[str, Any], *, source_observation: Optional[Dict[str, str]] = None,
+    source_observations: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """Require planning detail in proportion to consequence and decision maturity."""
     errors: List[str] = []
@@ -61,13 +62,22 @@ def validate_scale_adaptive_planning_brief(
         errors.append("knowledge_ledger must be a non-empty list")
         knowledge = []
     knowledge_ids = set()
-    citations = 0
-    if source_observation is not None and (
-            not isinstance(source_observation, dict)
-            or set(source_observation) != {"evidence_id", "statement"}
-            or not all(_non_empty(value) for value in source_observation.values())):
-        errors.append("source_observation requires an evidence_id and a statement")
-        source_observation = None
+    sources, citations = {}, []
+    if source_observations is None:
+        observations = [] if source_observation is None else [source_observation]
+    elif source_observation is not None or not isinstance(source_observations, list) or len(source_observations) < 2:
+        errors.append("source_observations requires at least two observations and no source_observation")
+        observations = []
+    else:
+        observations = source_observations
+    for source in observations:
+        if (not isinstance(source, dict) or set(source) != {"evidence_id", "statement"}
+                or not all(_non_empty(value) for value in source.values())):
+            errors.append("source_observation requires an evidence_id and a statement")
+        elif source["evidence_id"] in sources:
+            errors.append("source_observations requires distinct evidence IDs")
+        else:
+            sources[source["evidence_id"]] = source["statement"]
     for index, item in enumerate(knowledge):
         prefix = f"knowledge_ledger[{index}]"
         if not isinstance(item, dict):
@@ -91,18 +101,21 @@ def validate_scale_adaptive_planning_brief(
             errors.append(f"{prefix} observed or decided knowledge requires evidence")
         if status in ("assumed", "unresolved") and not _non_empty(item.get("validation_probe")):
             errors.append(f"{prefix} assumed or unresolved knowledge requires a validation_probe")
-        if source_observation is not None:
+        if sources:
             if status == "observed":
-                if evidence_ids != [source_observation["evidence_id"]]:
+                if len(evidence_ids) != 1 or evidence_ids[0] not in sources:
                     errors.append(f"{prefix} must cite only the supplied evidence_id")
-                elif item.get("statement") != source_observation["statement"]:
+                elif item.get("statement") != sources[evidence_ids[0]]:
                     errors.append(f"{prefix} must preserve the source statement verbatim")
                 else:
-                    citations += 1
+                    citations.append(evidence_ids[0])
             elif status == "decided" or evidence_ids:
                 errors.append(f"{prefix} only observed knowledge may cite the supplied observation")
-    if source_observation is not None and citations != 1:
-        errors.append("knowledge_ledger must include the supplied observation exactly once")
+    if sources and (len(citations) != len(sources) or set(citations) != set(sources)):
+        if source_observations is None:
+            errors.append("knowledge_ledger must include the supplied observation exactly once")
+        else:
+            errors.append("knowledge_ledger must include each supplied observation exactly once")
 
     large_plan = scale in LARGE_PLAN_SCALES
     concept_required = large_plan and stage in {"concept", "approval", "delivery"}
