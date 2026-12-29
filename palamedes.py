@@ -3799,6 +3799,14 @@ def _add_planning_inputs(parser: argparse.ArgumentParser, *, preview: bool = Fal
     _add_source_policy(parser)
 
 
+def _add_review_provider(parser: argparse.ArgumentParser, providers, *, preview: bool = False) -> None:
+    parser.add_argument("--resume-review", help="Planning or module review checkpoint to check or continue.")
+    parser.add_argument("--provider", choices=providers, default=None if preview else "codex")
+    parser.add_argument("--model", default=None if preview else "")
+    parser.add_argument("--provider-base-url", default=None if preview else "")
+    parser.add_argument("--provider-api-key-env", default=None if preview else "")
+
+
 def build_parser() -> argparse.ArgumentParser:
     from palamedes_chat import provider_names
     from palamedes_sdk.collection_cli import add_collection_commands
@@ -3856,6 +3864,8 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--request-file", help="UTF-8 request for a non-planning module.")
     _add_prompt_options(s)
     _add_planning_inputs(s, preview=True)
+    _add_review_provider(s, available_providers, preview=True)
+    s.add_argument("--module-version", help="Version of the non-planning module that saved the review checkpoint.")
     s.add_argument("--bind-inputs", action="store_true",
                    help="Include a planning input fingerprint even without evidence or other planning options.")
     s.add_argument("--max-calls", type=int, help="Check whether a call limit covers review and any planning steps.")
@@ -3884,11 +3894,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--expect-preview", help="Require the same inputs, sources, guidance and budget as this preview JSON.")
     s.add_argument("--max-calls", type=int, help="Limit model calls across refinement and both planning steps.")
     s.add_argument("--review-checkpoints", help="Save validated review stages in a new private directory.")
-    s.add_argument("--resume-review", help="Continue from a saved planning review checkpoint file.")
-    s.add_argument("--provider", choices=available_providers, default="codex")
-    s.add_argument("--model", default="")
-    s.add_argument("--provider-base-url", default="")
-    s.add_argument("--provider-api-key-env", default="")
+    _add_review_provider(s, available_providers)
     s.set_defaults(func=cmd_planning_brief)
 
     s = sub.add_parser("team", help="Read or update shared 1:N team cognition state.")

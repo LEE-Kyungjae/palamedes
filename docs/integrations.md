@@ -257,8 +257,8 @@ The first example needs four review calls plus two for the draft and revision.
 A limit of seven covers the minimum of six. A repair and recheck bring the total
 to eight, so `calls.can_cover_repair` is false. It is null when there is no repair
 stage. The command prints a report even if the limit is too low. Check
-`calls.can_start` for the budget decision. The preview skips saved checkpoints
-and provider availability checks.
+`calls.can_start` for the budget decision. Pass `--resume-review` to check
+saved stages too. The preview makes no model requests.
 
 The other two examples use only the selected module's techniques. For a custom
 domain, pass its name to `--module` and its trusted TSV to `--expert-catalog`.
@@ -491,7 +491,39 @@ calls. Check `review_resume.reused_calls` and `review_resume.new_calls` for the
 breakdown. Check provider records for billed attempts that produced no response
 or a malformed response.
 
+Pass the checkpoint to `prompt-preview` to estimate the remaining calls. This
+example assumes the default provider settings and a depth 2 review that stopped
+after D6. Repeat any provider, model and endpoint options from the original run.
+
+```sh
+python3 -m palamedes prompt-preview --mission mission.json --expert-depth 2 \
+  --resume-review review/04-D6.json --max-calls 7
+```
+
+| D6 result | Reused | Pending review | New calls including planning | Minimum total | Can resume with a cap of 7 |
+| --- | ---: | --- | ---: | ---: | --- |
+| Passed | 4 | None | 2 | 6 | Yes |
+| Repair needed | 4 | D7, D6b | 4 | 8 | No |
+
+`calls.minimum` and `calls.with_repair` include the reused calls. In
+`review_resume`, check `reused_stages`, `pending_stages` and `optional_stages`
+to see which review steps remain. The last group depends on the first verdict.
+`minimum_new_calls` and `maximum_new_calls` include drafting and revision.
+You can inspect the cost before raising the cap. Preview again if you change it.
+
+When passing a resume preview to `planning-brief --expect-preview`, supply the
+same `--resume-review` checkpoint. A different or missing checkpoint stops the
+run. A fresh preview leaves checkpoint choice open. In Python, supply both
+`resume_review` and `provider` to `preview_planning_prompt`. It compares the
+provider settings and replays the saved stages locally.
+
 ### Reviewing a request for another module
+
+For collection or Quant, use
+`preview_module_prompt(module, request, depth=2, resume=saved[-1])`.
+In the CLI, specify `--resume-review` and the original `--module-version`.
+For example, a Quant 2 review uses `--module quant --module-version 2`.
+Include the exact request text, down to the final newline.
 
 Supply a request the host can share. The host's `invoke(stage, payload)` must
 use a fresh context for each stage and return a JSON object. The collection

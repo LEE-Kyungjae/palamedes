@@ -141,12 +141,62 @@ def _advice(module, request, selection):
                          supporting_domains=module.supporting_domains, selection=selection)
 
 
+class _PendingStage(Exception):
+    """The first review call that cannot be satisfied from the saved prefix."""
+
+
+def _preview_resume(preview: dict, request: str, resume: dict, scope: dict) -> dict:
+    """Replay exactly the checks used by execution. Stop before obtaining a new response."""
+    if not preview["review_stages"]:
+        raise ValueError("Review checkpoints require a positive review depth and matching guidance")
+
+    def stop(stage, inputs):
+        raise _PendingStage(stage)
+
+    calls = preview["calls"]
+    try:
+        state = _snapshot(resume)
+        run_prompt_review(
+            request, preview["guidance"], stop, resume=state, scope=scope,
+            depth=preview["depth"], reserved_calls=calls["reserved"],
+            term_limit=preview.get("term_limit"), diagnostic=preview.get("diagnostic", False),
+        )
+    except _PendingStage as pending:
+        next_stage = pending.args[0]
+    except ValueError:
+        # A failed final verdict can contain private issues from the provider.
+        raise ValueError("Review checkpoint is incompatible, invalid or failed its final review") from None
+    else:
+        next_stage = None
+
+    reused = [step["stage"] for step in state["steps"]]
+    normal, repair = preview["review_stages"], preview["repair_stages"]
+    if next_stage is None:
+        remaining, optional = [], []
+    elif next_stage in repair:
+        remaining, optional = repair[repair.index(next_stage):], []
+    else:
+        remaining, optional = normal[normal.index(next_stage):], repair
+    minimum_new = len(remaining) + calls["reserved"]
+    minimum = len(reused) + minimum_new
+    maximum = minimum + len(optional)
+    limit = calls["max_calls"]
+    return dict(preview, review_resume={
+        "checkpoint_id": state["checkpoint_id"], "reused_stages": reused,
+        "pending_stages": remaining, "optional_stages": optional,
+        "minimum_new_calls": minimum_new, "maximum_new_calls": minimum_new + len(optional),
+    }, calls=dict(calls, minimum=minimum, with_repair=maximum,
+                  can_start=limit is None or limit >= minimum,
+                  can_cover_repair=(limit is None or limit >= maximum) if remaining else None))
+
+
 def preview_module_prompt(
     module, request: str, *, depth: Optional[int] = None, reserved_calls: int = 0,
     max_calls: Optional[int] = None, selection: SelectionContext = SelectionContext(),
     term_limit: Optional[int] = None, diagnostic: bool = False,
+    resume: Optional[dict] = None, module_version: Optional[str] = None,
 ) -> dict:
-    """Describe a fresh run from a Module or PromptProfile without invoking any host callbacks."""
+    """Describe a fresh run or replay a versioned review checkpoint without host callbacks."""
     if not isinstance(request, str):
         raise ValueError("Expected a text request")
     if max_calls is not None and (type(max_calls) is not int or max_calls < 0):
@@ -156,7 +206,7 @@ def preview_module_prompt(
     budget = review_call_budget(guidance, depth=review_depth, reserved_calls=reserved_calls,
                                 term_limit=term_limit, diagnostic=diagnostic)
     stages, repair = _review_stages(guidance, review_depth, term_limit, diagnostic)
-    return {
+    preview = {
         "contract": "palamedes-prompt-preview/1", "domain": module.domain, "depth": depth,
         **({"diagnostic": True} if diagnostic else {}),
         **({"term_limit": term_limit} if term_limit is not None else {}),
@@ -169,6 +219,15 @@ def preview_module_prompt(
         },
         "execution_authority_issued": False,
     }
+    if resume is None:
+        if module_version is not None:
+            raise ValueError("Module version is only needed for a review checkpoint")
+        return preview
+    version = getattr(module, "version", module_version)
+    if (not isinstance(version, str) or not version.strip()
+            or (module_version is not None and module_version != version)):
+        raise ValueError("Review checkpoint requires the matching module version")
+    return _preview_resume(preview, request, resume, {"domain": module.domain, "version": version})
 
 
 def prepare_module_prompt(
