@@ -6,11 +6,26 @@ from palamedes_observe import fingerprint
 from palamedes_planning_brief import generate_planning_brief
 from palamedes_sdk.evidence_modules import capture_to_quant, quant_module
 from palamedes_sdk.expert_prompt import Technique
-from palamedes_sdk.modules import Module, run_module
+from palamedes_sdk.modules import InputChecks, Module, run_module, verify_receipt_chain
 from test_expert_prompt import RecordingProvider
 
 
 class ModuleTests(unittest.TestCase):
+    def test_verified_input_check_names_are_explicit_and_replayable(self):
+        for names in ((), ("",), ("upper case",), ("path/raw",), ("ok", "ok"), (None,), "check"):
+            with self.assertRaises(ValueError):
+                InputChecks(names)
+        receipts = []
+        module = Module("local", "1", (), lambda *_: {"result": True}, lambda *_: ("id",),
+                        check_input=lambda _: InputChecks(("source_file", "schema.v1")))
+        result = run_module(module, "", {}, record=receipts.append)
+        self.assertEqual(receipts[0]["input_checks"], ["source_file", "schema.v1"])
+        verify_receipt_chain(receipts, result.receipt_id)
+        for invalid in ("source_file", ["source_file", "source_file"], [None], [], ["private/location"]):
+            bad = dict(receipts[0], input_checks=invalid)
+            with self.assertRaises(ValueError):
+                verify_receipt_chain([bad], fingerprint(bad))
+
     def test_input_check_is_isolated_and_rejection_prevents_execution(self):
         receipts = []
         calls = []
@@ -106,7 +121,7 @@ class CaptureTests(unittest.TestCase):
         return SimpleNamespace(to_dict=lambda: {
             **row, "raw_capture_id": capture["source_capture_id"], "source_id": capture["source_id"],
             "subject": row["symbol"], "quality": row["quality_status"], "metadata": capture,
-            "evidence_id": "e1", "collected_at": capture["captured_at"],
+            "evidence_id": "e1", "collected_at": capture.get("collected_at") or capture["captured_at"],
             "license_policy": capture.get("license_policy", "unknown"),
             "revision": row.get("revision", "original"), "citation_anchor": row.get("citation_anchor", ""),
             "currency": row.get("currency", ""), "unit": row.get("unit", ""),
@@ -125,6 +140,23 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(initial.output["value"], 100)
         self.assertEqual(tuple(initial.output["transformation_lineage"]), ("parse:v1",))
         self.assertEqual(initial, self.convert())
+
+    def test_upload_timestamp_alone_cannot_fall_back_to_metadata_only_verification(self):
+        for location in ("artifact", "capture", "row"):
+            with self.subTest(location=location):
+                capture, artifact, row = deepcopy((self.capture, self.artifact, self.row))
+                row["_source_artifacts"] = [dict(artifact)]
+                target = {"artifact": artifact, "capture": capture["artifact_manifest"][0],
+                          "row": row["_source_artifacts"][0]}[location]
+                target["uploaded_at"] = "2026-01-05T00:00:00Z"
+                with self.assertRaisesRegex(ValueError, "delivery"):
+                    capture_to_quant(
+                        capture, artifact, row, cutoff=self.cutoff, verify_link=self.verify_link,
+                        from_capture=lambda *_args, **_kwargs: self.fail("Unexpected conversion"),
+                        record=self.records.append,
+                    )
+                self.assertEqual(self.records[-1]["status"], "rejected")
+        self.assertEqual(self.convert().receipt["status"], "verified")
 
     def test_bad_capture_stops_before_quant(self):
         for key, value in [("checksum", "bad"), ("source_capture_id", "bad"), ("storage_uri", "")]:

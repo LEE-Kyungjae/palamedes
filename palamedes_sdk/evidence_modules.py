@@ -6,8 +6,11 @@ from copy import deepcopy
 from datetime import datetime
 import re
 
+from palamedes_observe import fingerprint
+
+from .dataground_artifacts import StoredArtifactCheck, check_delivery_reference, delivery_manifest
 from .expert_domains import COLLECTION, QUANT
-from .modules import Module, run_module
+from .modules import InputChecks, Module, run_module
 
 
 def _text(obj, key):
@@ -114,10 +117,11 @@ def _position(*records):
     return result
 
 
-def _check_artifact(capture, artifact, linked):
+def _check_artifact(capture, artifact, linked, *, record_hash=False):
     uri, checksum = linked["storage_uri"], linked["checksum"]
     _check_source(artifact, linked, require_capture_id=True)
-    if (_text(capture, "content_hash") != checksum or capture.get("checksum", checksum) != checksum
+    if ((not record_hash and _text(capture, "content_hash") != checksum)
+            or capture.get("checksum", checksum) != checksum
             or capture.get("storage_uri", uri) != uri):
         raise ValueError("Conflicting artifact metadata")
     manifest = capture.get("artifact_manifest")
@@ -128,7 +132,7 @@ def _check_artifact(capture, artifact, linked):
             raise ValueError("Artifact checksum differs from manifest")
 
 
-def _row_artifacts(row, capture, position):
+def _row_artifacts(row, capture, position, delivery):
     uri, checksum = capture["storage_uri"], capture["checksum"]
     entries = []
     for name in ("_source_artifacts", "source_artifacts"):
@@ -137,8 +141,9 @@ def _row_artifacts(row, capture, position):
             _check_source(entry, capture, require_capture_id=False)
             if entry.get("checksum", checksum) != checksum:
                 raise ValueError("Row artifact checksum mismatch")
+            check_delivery_reference(delivery, entry)
             entries.append(entry)
-    _position(position, row, *entries)
+    resolved = _position(position, row, *entries)
     keys = {_text(item, "metadata_key") for item in (position, *entries)
             if item.get("metadata_key") is not None}
     if len(keys) > 1:
@@ -154,6 +159,45 @@ def _row_artifacts(row, capture, position):
             raise ValueError("Row artifact checksum mismatch")
     if key in (None, "raw_uri", "_raw_uri") and row.get("checksum", checksum) != checksum:
         raise ValueError("Row artifact checksum mismatch")
+    return resolved.get("record_index")
+
+
+def _check_record_hash(inputs):
+    if not isinstance(inputs.get("capture"), dict) or not isinstance(inputs.get("artifact"), dict):
+        raise ValueError("Expected a capture and artifact")
+    if "capture_record" not in inputs:
+        return None
+    record = inputs["capture_record"]
+    if not isinstance(record, dict) or not record or fingerprint(record) != inputs["capture"].get("content_hash"):
+        raise ValueError("Captured record hash mismatch")
+    return InputChecks(("captured_record_against_content_hash",))
+
+
+def _check_capture_record(record, capture, linked, position, entry, delivery):
+    """Bind the hashed record, capture manifest and delivered file before verifying the link."""
+    if (not delivery or entry.get("checksum") != linked["checksum"]
+            or _position(record).get("record_index") is None
+            or _position(capture).get("record_index") is None):
+        raise ValueError("Captured record needs an indexed capture and a delivered artifact")
+    _check_source(record, linked, require_capture_id=True)
+    reference = _matching_artifact(record.get("_source_artifacts"), linked["storage_uri"])
+    if reference.get("checksum") != linked["checksum"]:
+        raise ValueError("Captured record does not reference the selected checksum")
+    _row_artifacts(record, linked, position, delivery)
+    # Retain no private pre-staging values in the handoff to the consumer.
+    position["record_values"] = {key: fingerprint(record[key]) for key in (
+        "symbol", "claim", "event_time", "known_at", "value", "unit", "currency", "revision", "citation_anchor"
+    ) if key in record}
+
+
+def _available_capture(upstream):
+    """Keep source timestamps intact while projecting the earliest usable time for Quant."""
+    capture = dict(upstream["capture"])
+    delivery = upstream.get("delivery")
+    if delivery is not None:
+        collected = _text(capture, "collected_at" if capture.get("collected_at") else "captured_at")
+        capture["collected_at"] = max(collected, delivery["metadata_committed_at"], key=_instant)
+    return capture
 
 
 def _check_quant_input(inputs):
@@ -161,8 +205,14 @@ def _check_quant_input(inputs):
     capture = upstream["capture"]
     if not isinstance(row, dict) or row.get("quality_status") != "curated":
         raise ValueError("Expected a curated row")
+    for key in ("symbol", "claim"):
+        _text(row, key)
     _check_source(row, capture, require_capture_id=True)
-    _row_artifacts(row, capture, upstream.get("position", {}))
+    position = upstream.get("position", {})
+    index = _row_artifacts(row, capture, position, upstream.get("delivery"))
+    if any(key not in row or fingerprint(row[key]) != expected
+           for key, expected in position.get("record_values", {}).items()):
+        raise ValueError("Curated observation differs from the captured record")
     value = row.get("value")
     if value is not None and (type(value) not in (int, float, str)
                               or (isinstance(value, str) and not value.strip())):
@@ -170,8 +220,12 @@ def _check_quant_input(inputs):
     event = _instant(_text(row, "event_time"))
     known = _instant(_text(row, "known_at"))
     collected = _instant(_text(capture, "collected_at" if capture.get("collected_at") else "captured_at"))
-    if not event <= known <= collected <= _instant(_text(inputs, "cutoff")):
+    captured = _instant(_text(capture, "captured_at")) if capture.get("captured_at") else collected
+    usable = _available_capture(upstream)
+    available = _instant(usable.get("collected_at") or usable["captured_at"])
+    if not event <= known <= captured <= collected <= available <= _instant(_text(inputs, "cutoff")):
         raise ValueError("Evidence unavailable at decision cutoff")
+    return index
 
 
 def _check_use(inputs, require_entitlement):
@@ -196,6 +250,9 @@ def _check_use(inputs, require_entitlement):
         if any(key in record and record[key] != scope[key] for record in (capture, row)):
             raise PermissionError("Use does not match the source dataset")
     instant = _instant(scope["as_of"])
+    available = _available_capture(inputs["upstream"])
+    if instant < _instant(available.get("collected_at") or available["captured_at"]):
+        raise PermissionError("Use precedes source availability")
     grant = require_entitlement(entitlement_id=identity, **scope)
     if (not isinstance(grant, dict) or grant.get("entitlement_id") != identity
             or any(grant.get(key) != scope[key] for key in ("provider", "dataset_id"))
@@ -211,8 +268,6 @@ def collection_module(verify_link):
     """Accept one capture and one artifact from the DataGround host."""
     def execute(inputs, guidance):
         capture, artifact = inputs["capture"], inputs["artifact"]
-        report = verify_link(capture=deepcopy(capture), artifact=deepcopy(artifact),
-                             capture_count=1, artifact_count=1)
         # Only the fields consumed by the investment adapter cross the boundary.
         linked = {key: capture[key] for key in ("collected_at", "captured_at", "license_policy",
                                                 "provider", "dataset_id")
@@ -232,34 +287,55 @@ def collection_module(verify_link):
             position["metadata_key"] = artifact.get("metadata_key") or entry["metadata_key"]
             if entry.get("metadata_key", position["metadata_key"]) != position["metadata_key"]:
                 raise ValueError("Conflicting artifact metadata key")
-        return {"report": report, "capture": linked, "position": position}
+        result = {"capture": linked, "position": position}
+        delivery = delivery_manifest(artifact, entry)
+        if delivery is not None:
+            result["delivery"] = delivery
+            committed = _instant(delivery["metadata_committed_at"])
+            if "uploaded_at" in delivery and _instant(_text(delivery, "uploaded_at")) > committed:
+                raise ValueError("Delivery committed before upload")
+        reference = deepcopy(capture)
+        if "capture_record" in inputs:
+            # DataGround promotion hashes the entire pre-staging record. Only the
+            # selected manifest entry and reader can attest to the file checksum.
+            _check_capture_record(inputs["capture_record"], capture, linked, position, entry, delivery)
+            del reference["content_hash"]
+        result["report"] = verify_link(capture=reference, artifact=deepcopy(artifact),
+                                       capture_count=1, artifact_count=1)
+        return result
 
     def verify(inputs, output):
         capture, artifact, report = inputs["capture"], inputs["artifact"], output["report"]
         linked = output["capture"]
         identity, uri, checksum = linked["source_capture_id"], linked["storage_uri"], linked["checksum"]
         _check_source(capture, linked, require_capture_id=True)
-        _check_artifact(capture, artifact, linked)
+        record_hash = "capture_record" in inputs
+        _check_artifact(capture, artifact, linked, record_hash=record_hash)
         expected = {"sample_capture_id": identity, "sample_artifact_capture_id": identity,
                     "sample_storage_uri": uri, "sample_checksum": checksum,
-                    "sample_content_hash": checksum, "capture_count": 1, "artifact_count": 1}
+                    "sample_content_hash": None if record_hash else checksum, "capture_count": 1, "artifact_count": 1}
         if (not isinstance(report, dict) or report.get("linked") is not True
                 or report.get("status") != "ok" or report.get("missing_links") != []
                 or any(report.get(key, value) != value for key, value in expected.items())):
             raise ValueError("Unverified capture or conflicting verification report")
         return (identity, checksum)
 
-    return Module("collection", "1", COLLECTION, execute, verify)
+    return Module("collection", "1", COLLECTION, execute, verify, check_input=_check_record_hash)
 
 
-def quant_module(from_capture, *, require_entitlement=None):
+def quant_module(from_capture, *, require_entitlement=None, stored_artifact=None):
     """Convert a curated row through the investment host's DataGround adapter."""
     def check_input(inputs):
-        _check_quant_input(inputs)
+        index = _check_quant_input(inputs)
         _check_use(inputs, require_entitlement)
+        delivery = inputs["upstream"].get("delivery")
+        if delivery is not None or stored_artifact is not None:
+            if not isinstance(stored_artifact, StoredArtifactCheck):
+                raise ValueError("File delivery requires a registered artifact check")
+            return stored_artifact.check(delivery, inputs["row"], index)
 
     def execute(inputs, guidance):
-        capture = inputs["upstream"]["capture"]
+        capture = _available_capture(inputs["upstream"])
         row = inputs["row"]
         return from_capture(
             capture, row, subject_field="symbol", claim_field="claim",
@@ -268,7 +344,7 @@ def quant_module(from_capture, *, require_entitlement=None):
         ).to_dict()
 
     def verify(inputs, evidence):
-        capture = inputs["upstream"]["capture"]
+        capture = _available_capture(inputs["upstream"])
         row = inputs["row"]
         metadata = evidence.get("metadata")
         expected = {
@@ -299,17 +375,19 @@ def quant_module(from_capture, *, require_entitlement=None):
 
     # An entitlement for local research does not authorize sharing the claim with a model.
     fields = ("evidence_id", "claim") if require_entitlement is None else None
-    return Module("quant", "2", QUANT, execute, verify, upstream_domain="collection",
+    return Module("quant", "2" if stored_artifact is None else "3", QUANT, execute, verify, upstream_domain="collection",
                   observation_fields=fields, check_input=check_input)
 
 
 def capture_to_quant(capture, artifact, row, *, cutoff, verify_link, from_capture, record,
-                     use=None, require_entitlement=None):
+                     use=None, require_entitlement=None, stored_artifact=None, capture_record=None):
     """Verify the link before invoking the investment adapter. No trading or ingestion."""
-    source = run_module(collection_module(verify_link), "Source Capture",
-                        {"capture": capture, "artifact": artifact}, record=record)
-    inputs = {"row": row, "cutoff": cutoff}
+    inputs = {"row": deepcopy(row), "cutoff": cutoff}
     if use is not None:
-        inputs["use"] = use
-    return run_module(quant_module(from_capture, require_entitlement=require_entitlement),
-                      "Point-in-Time Analysis", inputs, parent=source, record=record)
+        inputs["use"] = deepcopy(use)
+    source_inputs = {"capture": capture, "artifact": artifact}
+    if capture_record is not None:
+        source_inputs["capture_record"] = capture_record
+    source = run_module(collection_module(verify_link), "Source Capture", source_inputs, record=record)
+    module = quant_module(from_capture, require_entitlement=require_entitlement, stored_artifact=stored_artifact)
+    return run_module(module, "Point-in-Time Analysis", inputs, parent=source, record=record)

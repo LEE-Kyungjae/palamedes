@@ -52,6 +52,17 @@ def _check_names(names):
             and len(names) == len(set(names)))
 
 
+@dataclass(frozen=True)
+class InputChecks:
+    """Stable names of checks the host completed, without its raw verification report."""
+
+    names: tuple[str, ...]
+
+    def __post_init__(self):
+        if not isinstance(self.names, tuple) or not _check_names(self.names):
+            raise ValueError("Invalid input check names")
+
+
 def _observation(output, fields, evidence_ids):
     if (not isinstance(fields, (list, tuple)) or len(fields) != 2
             or not _ids(fields) or fields[0] == fields[1]):
@@ -143,7 +154,7 @@ class Module:
     supporting_domains: tuple[str, ...] = ()
     observation_fields: Optional[tuple[str, str]] = None
     consumes_observation: bool = False
-    check_input: Optional[Callable[[dict], Optional[bool]]] = None
+    check_input: Optional[Callable[[dict], Optional[Union[bool, InputChecks]]]] = None
 
     # Existing single-observation consumers expect a mapping. Lists require an explicit opt-in.
     consumes_observation_set: bool = False
@@ -341,7 +352,9 @@ def run_module(module: Module, request: str, inputs: dict, *,
             receipt["module_prompt_id"] = fingerprint(prepared)
         if module.check_input is not None:
             verdict = module.check_input(deepcopy(snapshot))
-            if verdict is not None and verdict is not True:
+            if isinstance(verdict, InputChecks):
+                receipt["input_checks"] = list(verdict.names)
+            elif verdict is not None and verdict is not True:
                 raise ValueError("Module input rejected")
         guidance = expert_prompt(request, module.domain, module.techniques, enabled=enabled,
                                  supporting_domains=module.supporting_domains, selection=selection)
