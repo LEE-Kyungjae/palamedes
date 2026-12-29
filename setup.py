@@ -43,6 +43,7 @@ setup(
         "palamedes_store",
         "palamedes_storage",
         "palamedes_product_alignment",
+        "palamedes_planning_brief",
         "palamedes_prompt",
         "palamedes_reference_intelligence",
         "palamedes_reference_adapter",
