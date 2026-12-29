@@ -124,6 +124,13 @@ decision gate.” selects only `Decision Gate`. If you drop the second sentence,
 no techniques match. Even at depth 4, Planning makes just two calls for the
 draft and revision. Other modules make no prompt review calls.
 
+“Don’t add technical terms. Review the backtest.” skips the extra review even
+if the mission still lists hypotheses and a success signal. “Stop reviewing
+the backtest and verify data lineage.” selects only `Data Lineage`. A condition
+such as “Stop here if the backtest fails.” keeps the backtest technique.
+These rules affect prompt review. The host handles cancellation of planning
+or work already in progress.
+
 The selector checks for list punctuation, conjunctions and instructions within
 192 characters of each cue. For long requests, put each preservation rule in
 `constraints` and list out-of-scope items separately in `non_goals`. If the
@@ -137,6 +144,12 @@ planner what to test and what would count against it. The selector never
 uses evidence or context to add techniques. Non-goals and explicit restrictions
 can suppress a match. Pass `--mission` to `planning-verify` to recheck these
 field associations. A match can trigger extra calls at depths 2 through 4.
+
+For saved results with `source_fields`, `planning-verify --mission` checks
+whether current rules allow the recorded association. A rule change can
+invalidate that association even if the receipt still matches the result.
+Keep the original record and run `prompt-preview` with the same mission and
+options to inspect the selection and any exclusions.
 
 ### Running DataGround and Quant separately
 

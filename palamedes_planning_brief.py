@@ -504,7 +504,10 @@ def _verify_source_fields(techniques, mission_record):
     mission = _mission_payload(mission_record)
     eligible = planning_field_advice(mission, _mission_request(mission))
     if any(item not in eligible or attributed.count(item) != 1 for item in attributed):
-        raise ValueError("Planning source fields do not match the mission")
+        raise ValueError(
+            "Planning source fields do not match the mission under current selection rules. "
+            "Check the original mission and run prompt-preview with the same options."
+        )
 
 
 def _verify_guidance(generation, receipt, mission_record):

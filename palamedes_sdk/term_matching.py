@@ -31,17 +31,36 @@ def _normalized(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
 
-_TERMINOLOGY = r"(?:(?:expert )?terminology|expert terms|prompt enrichment)\b"
+_DO_NOT = r"(?:do not|don['’]t|never)"
+_AFFIRMATIVE = r"(?<!do not )(?<!don['’]t )(?<!never )"
+_TERMINOLOGY = r"(?:(?:expert |technical )?terminology|(?:expert|technical) terms|technical jargon|prompt enrichment)\b"
+_NOT_NEGATED = r"(?!\s*(?:화)?(?:하)?지\s*(?:마|말|않))"
+_PARTICLE = r"(?:은|는|을|를|만|도)?"
+_DEFINITION = r"(?:뜻|의미|정의)(?:만|를|을|가|이)?\s*(?:뭐야|뭔가요|무엇인가요|알려|설명해)"
 _SKIP = re.compile(
-    r"용어\s*(?:보강|추가)(?:은|을|도)?\s*(?:끄|꺼|없이|하지\s*(?:마|말)|금지|생략|중지|비활성)"
+    rf"용어(?:를|는|의)?\s*(?:자동\s*)?(?:보강|추가|적용)(?:\s*기능)?{_PARTICLE}\s*"
+    rf"(?:없이|하지\s*(?:마|말)|(?:끄|꺼|금지|생략|중지|비활성){_NOT_NEGATED})"
+    rf"|전문\s*용어{_PARTICLE}\s*(?:없이|빼고|(?:사용하|넣|쓰)지\s*(?:마|말))"
     r"|원문\s*그대로\s*(?:전달|번역|표시|저장)만"
-    rf"|\b(?:disable|skip|without(?: adding| using)?|no|(?:do not|don't) (?:add|use|enhance)) {_TERMINOLOGY}"
-    r"|^(?:잠만잠만|(?:그만해|멈춰|중지해|중단해)(?:\s*줘)?|stop here|cancel this)(?=$|[.,!?\s])"
-    r"|^(?:중지|중단|취소|그만|stop|cancel)[.!?]*$"
+    rf"|\b(?:{_AFFIRMATIVE}(?:disable|turn off|skip)|without(?: adding| using)?|no|"
+    rf"{_DO_NOT} (?:add|use|enhance)) {_TERMINOLOGY}"
+    rf"|\b{_DO_NOT} enrich (?:the |this )?prompt\b"
+    r"|^(?:일단\s*|지금\s*)?(?:잠만잠만|(?:그만해|멈춰|중지해|중단해)(?:\s*줘)?)(?=$|[.,!?\s])"
+    r"|^(?:please )?(?:stop here|cancel this)(?=$|[.,!?]|\s+(?:now|please)\b)"
+    r"|^(?:중지|중단|취소|그만|(?:please )?(?:stop|cancel))[.!?]*$"
 )
+_STOP_ACTION = r"stop (?:the|reviewing|checking|running|using)|cancel (?:this |the )?review of"
+_STOP_ONLY = re.compile(
+    rf"(?:(?:please )?(?:{_STOP_ACTION}) [^.!?;:]{{1,192}}|"
+    r"[^.!?;:]{1,192}(?:중지해|중단해|그만해|멈춰|취소해)(?:\s*(?:줘|주세요))?)[.!?]*"
+)
+_CONDITION = re.compile(r",? ?\b(?:if|when|unless|once|until|after)\b|(?:하면|되면|나면|내면|일 때)")
+_ASK_TERM = re.compile(r"(?:please )?what is (?:a |an |the )?([^.!?;:]{1,192})[.?]*")
 _READ_ONLY = re.compile(
     r"(?:원문\s*그대로|보여\s*줘(?:봐)?|열어\s*줘|(?:번역|재생|저장|설치|조회|전달|확인|표시)(?:만)?\s*(?:해\s*줘|해)?)[.!?]*$"
-    r"|(?:뜻|의미|정의)(?:만|를|을)?\s*(?:알려\s*줘|설명해)[.!?]*$"
+    rf"|{_DEFINITION}\s*(?:줘|주세요)?[.!?]*$"
+    r"|(?:이란|란)\s*(?:뭐야|뭔가요|무엇인가요)[.!?]*$"
+    r"|^(?:i )?(?:only |just )?(?:want|need) (?:only |just )?the definition of\b"
     r"|^(?:please\s+)?(?:(?:define|explain) the term|what does\b.*?\bmean)\b"
     r"|^(?:please\s+)?(?:(?:just|only)\s+)?(?:show|display|open|play|translate|save|install|list)\b"
 )
@@ -51,13 +70,24 @@ _WORK_VERB = (
 )
 # In a display request, distinguish an action from the name of a prior review.
 _WORK = re.compile(
-    r"(?:구현|검토|개선|수정|리팩터링|설계|진단|분석|검증|비교|작성)(?:을|를)?\s*(?:하|해|한\s*(?:뒤|다음)|후)|줄이|고쳐"
+    r"(?:구현|검토|점검|개선|수정|리팩터링|설계|진단|분석|검증|비교|작성)(?:을|를)?\s*(?:하|해|한\s*(?:뒤|다음)|후)|줄이|고쳐"
     rf"|(?:^|\b(?:and|then|also|but)\s+|[,.]\s*){_WORK_VERB}\b"
+)
+# A request to pause a task is different from a request to design its stop
+# conditions. Require an imperative, a connector or the end of the clause.
+_HOLD = (
+    rf"(?:에\s*대한\s*)?(?:(?:검토|검증|실행|작업){_PARTICLE}\s*)?"
+    r"(?:(?:이번엔|이번에는|일단|잠시|여기서)\s*)?"
+    rf"(?:제외{_NOT_NEGATED}|멈추고|멈춰|"
+    r"(?:생략|보류|중지|중단|취소|그만(?:\s*(?:검토|검증|실행))?)(?:해|하(?:고|되|자|세요)|합니다|(?=$|[.,!?;(])))"
 )
 _EXCLUDE = re.compile(
     r"\s*(?:(?:이란|란|이|가|은|는)?\s*(?:뭐야|뭔가요|무엇인가요)"
-    r"|(?:은|는|을|를|만)?\s*(?:(?:모두|둘 다)\s*)?(?:"
-    r"유지(?!보수)|그대로|제외(?!\s*하지\s*(?:마|말|않))|말고|건드리지|바꾸지|빼(?:고|\s*줘)|놔두|놔둬|"
+    rf"|(?:의\s*)?{_DEFINITION}"
+    rf"|{_PARTICLE}\s*(?:(?:모두|둘 다)\s*)?(?:"
+    rf"{_HOLD}|"
+    r"유지(?!보수)|그대로|말고|건드리지|바꾸지|빼(?:고|\s*줘)|놔두|놔둬|"
+    rf"안\s*(?:건드리|바꾸|수정)|(?:결과|기준){_PARTICLE}\s*(?:그대로|유지(?!보수))|unchanged\b|"
     r"보여\s*(?:줘|주고|주되|주기만)|"
     r"(?:(?:변경|추가|적용|수정|사용|검증|검토|실행|수행|진행)(?:은|는|을|를)?\s*)?하지\s*(?:마|말|않)))"
 )
@@ -65,8 +95,11 @@ _MODIFIERS = r"(?:(?:the|a|an|existing|current)\s+){0,2}"
 _ACTION = rf"(?:use|modify|run|touch|{_WORK_VERB})"
 _CUE_VERB = re.compile(_ACTION + r" ")
 _EXCLUDE_PREFIX = re.compile(
-    rf"\b(?:(?<!do not )(?<!don't )(?<!never )(?:exclude|skip|keep|preserve)|without|no|show|display|what is|"
-    rf"(?P<negative>do not|don't|never) {_ACTION}) {_MODIFIERS}"
+    rf"\b(?:{_AFFIRMATIVE}(?:exclude|skip(?: checks? for)?|keep|preserve|"
+    rf"(?P<pause>{_STOP_ACTION}))|"
+    r"without(?: changing| modifying| touching| reviewing| using)?|no|show(?: me)?|display|"
+    r"what is|(?:explain|define) the term|the definition of|"
+    rf"(?P<negative>{_DO_NOT}) {_ACTION}(?: or {_ACTION})?) {_MODIFIERS}"
 )
 _OR_ACTION = re.compile(rf"\bor {_ACTION} {_MODIFIERS}$")
 _CONNECTOR = r"(?:[,·/、&]|과|와|하고|및|이랑|랑|또는|\b(?:and|or)\b)"
@@ -93,6 +126,8 @@ def _excluded(text: str, start: int, end: int) -> bool:
     verb = _CUE_VERB.match(text, start, end)
     target = verb.end() if verb else start
     for before in _EXCLUDE_PREFIX.finditer(text, max(0, start - 192), target):
+        if before["pause"] and _CONDITION.match(text, end):
+            continue
         if before.end() in (start, target):
             return True
         linked = _AFTER_CONNECTOR.search(text, before.end(), target)
@@ -153,12 +188,19 @@ def select_techniques(
     text = _normalized(request)
     if not text or _SKIP.search(text) or (_READ_ONLY.search(text) and not _WORK.search(text)):
         return []
+    if _STOP_ONLY.fullmatch(text) and not _WORK.search(text) and not _CONDITION.search(text):
+        return []
     rules = tuple(map(_normalized, constraints))
     if any(_SKIP.search(rule) for rule in rules):
         return []
     goals = tuple(map(_normalized, non_goals))
     matches = []
+    question = _ASK_TERM.fullmatch(text)
     for item in techniques:
+        # Only an exact definition question suppresses unrelated field
+        # suggestions. "What is wrong with the backtest?" still needs work.
+        if question and any(_normalized(alias) == question[1] for alias in [item.term, *item.cues.split("|")]):
+            return []
         score = _score(text, item)
         if score < 0 or (not score and (field_match is None or not field_match(item))):
             continue
