@@ -11,6 +11,31 @@ from test_expert_prompt import RecordingProvider
 
 
 class ModuleTests(unittest.TestCase):
+    def test_input_check_is_isolated_and_rejection_prevents_execution(self):
+        receipts = []
+        calls = []
+
+        def execute(inputs, guidance):
+            calls.append(inputs)
+            return inputs
+
+        for verdict in (False, 0, 1, {}, True, None):
+            with self.subTest(verdict=verdict):
+                def check(inputs):
+                    inputs["data"].clear()
+                    return verdict
+
+                module = Module("local", "1", (), execute, lambda *_: ("id",), check_input=check)
+                data = {"data": ["untouched"]}
+                if verdict is True or verdict is None:
+                    self.assertEqual(run_module(module, "", data, record=receipts.append).output, data)
+                else:
+                    with self.assertRaisesRegex(ValueError, "input rejected"):
+                        run_module(module, "", data, record=receipts.append)
+                    self.assertEqual(receipts[-1]["phase"], "input")
+                    self.assertNotIn("output_id", receipts[-1])
+        self.assertEqual(calls, [{"data": ["untouched"]}] * 2)
+
     def test_planning_receipts_and_extension(self):
         technique = Technique("planning", "Scope Check", "범위", "a", "b", "local")
         records = []
@@ -128,7 +153,7 @@ class CaptureTests(unittest.TestCase):
             self.cutoff = cutoff
             with self.assertRaises(ValueError):
                 self.convert()
-            self.assertEqual(self.records[-1]["phase"], "verify")
+            self.assertEqual(self.records[-1]["phase"], "input")
 
     def test_raw_upstream_bypass_is_rejected(self):
         for inputs in ({}, {"upstream": {"capture": self.capture}}):

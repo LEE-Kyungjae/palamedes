@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from palamedes_observe import fingerprint
 from palamedes_planning_brief import generate_planning_brief
+from palamedes_sdk.evidence_modules import capture_to_quant
 from palamedes_sdk.modules import Module, Outcome, run_module
 from test_expert_prompt import RecordingProvider
 import test_module_contract
@@ -122,6 +123,124 @@ class PlanningClaimTests(unittest.TestCase):
 
 class SourceLinkCases:
     """Run these same cases with both the test double and the two real host adapters."""
+
+    def test_entitlement_checked_before_use_and_never_infers_permission_to_export(self):
+        self.capture.update(license_policy="entitlement:fixture", provider="demo", dataset_id="inventory")
+        grant = dict(entitlement_id="fixture", provider="demo", dataset_id="inventory",
+                     permitted_purposes=["automated_research"], effective_at="2026-01-01T00:00:00Z",
+                     registered_at="2026-01-04T00:00:00Z", expires_at="2026-02-01T00:00:00Z")
+        use = dict(provider="demo", dataset_id="inventory", purpose="automated_research",
+                   as_of="2026-01-04T00:00:00Z")
+        calls = []
+
+        def authorize(**scope):
+            calls.append(scope)
+            return grant
+
+        def convert(**kwargs):
+            return capture_to_quant(self.capture, self.artifact, self.row, cutoff=self.cutoff,
+                                    verify_link=self.verify_link, from_capture=self.from_capture,
+                                    record=self.records.append, **kwargs)
+
+        verified = convert(use=use, require_entitlement=authorize)
+        self.assertEqual(calls, [dict(use, entitlement_id="fixture")])
+        self.assertEqual(verified.checked_output("quant")["license_policy"], "entitlement:fixture")
+        self.assertNotIn("observation_id", verified.receipt)
+        self.assertNotIn("registered_at", str(self.records))
+        with self.assertRaises(ValueError):
+            verified.export_observation(parents=self.records[:-1])
+        provider = RecordingProvider([])
+        with self.assertRaises(ValueError):
+            generate_planning_brief({"mission": "Review inventory"}, provider, evidence=verified)
+        self.assertFalse(provider.calls)
+        self.from_capture = lambda *_args, **_kwargs: self.fail("Unauthorized investment conversion")
+        for options in ({}, {"use": use}, {"require_entitlement": authorize}):
+            with self.assertRaises(PermissionError):
+                convert(**options)
+        for change in ({"provider": "other"}, {"dataset_id": "other"}, {"purpose": "backtesting"},
+                       {"as_of": "2026-01-03T23:59:59Z"}, {"as_of": grant["expires_at"]}):
+            with self.subTest(change=change):
+                with self.assertRaises(PermissionError):
+                    convert(use=dict(use, **change), require_entitlement=authorize)
+                self.assertEqual(self.records[-1]["phase"], "input")
+                self.assertNotIn("output_id", self.records[-1])
+        for invalid in (None, {}, dict(grant, entitlement_id="other"), dict(grant, permitted_purposes="all")):
+            with self.assertRaises(PermissionError):
+                convert(use=use, require_entitlement=lambda **kwargs: invalid)
+
+    def test_differing_license_policy_on_row_cannot_hide_a_restriction(self):
+        self.row["license_policy"] = "entitlement:fixture"
+        with self.assertRaisesRegex(ValueError, "license_policy"):
+            self.convert()
+        self.capture["license_policy"] = self.row.pop("license_policy")
+        self.artifact["license_policy"] = "unknown"
+        with self.assertRaisesRegex(ValueError, "license_policy"):
+            self.convert()
+        self.assertEqual(self.records[-1]["domain"], "collection")
+
+    def test_row_must_match_the_selected_artifact_before_conversion(self):
+        self.capture.update(record_index=3, staging_location="s/one")
+        self.artifact.update(record_index=3, metadata_key="raw_uri")
+        self.capture["artifact_manifest"] = [deepcopy(self.artifact)]
+        self.row.update(
+            _record_index=3, _source_location={"record_index": 3},
+            staging_collection="s", staging_id="one", raw_uri=self.artifact["storage_uri"],
+            _source_artifacts=[deepcopy(self.artifact), {"storage_uri": "local://unrelated"}],
+        )
+        self.assertEqual(self.convert().output["subject"], "COPPER")
+        self.from_capture = lambda *_args, **_kwargs: self.fail("Unexpected investment conversion")
+        for field, value in [
+            ("record_index", 4), ("_record_index", 0), ("_record_index", True),
+            ("_source_location", {"record_index": 4}), ("source_location", []),
+            ("staging_id", "two"), ("staging_location", "other/two"),
+            ("_source_artifacts", []), ("source_artifacts", [self.artifact, self.artifact]),
+            ("_source_artifacts", [dict(self.artifact, source_capture_id="other")]),
+            ("_source_artifacts", [dict(self.artifact, checksum="other")]),
+            ("_source_artifacts", [dict(self.artifact, record_index=4)]),
+            ("_source_artifacts", [dict(self.artifact, metadata_key="image_uri")]),
+            ("raw_uri", "local://wrong"), ("_raw_uri", "local://wrong"),
+            ("checksum", "other"), ("raw_uri_checksum", "other"),
+        ]:
+            with self.subTest(field=field, value=value):
+                original = deepcopy(self.row)
+                self.row[field] = value
+                with self.assertRaises(ValueError):
+                    self.convert()
+                self.assertEqual(self.records[-1]["domain"], "quant")
+                self.assertEqual(self.records[-1]["phase"], "input")
+                self.row = original
+
+    def test_manifest_location_must_match_the_selected_capture_row(self):
+        self.capture.update(record_index=0, staging_location="s/one")
+        self.artifact.update(record_index=0)
+        self.capture["artifact_manifest"] = [deepcopy(self.artifact)]
+        self.assertEqual(self.convert().output["subject"], "COPPER")
+        for key, value in (("record_index", 1), ("record_index", False), ("record_index", -1),
+                           ("staging_location", "s/two"), ("source_location", {"record_index": 4})):
+            with self.subTest(field=key, value=value):
+                self.capture["artifact_manifest"] = [dict(self.artifact, **{key: value})]
+                with self.assertRaises(ValueError):
+                    self.convert()
+                self.assertEqual(self.records[-1]["domain"], "collection")
+
+    def test_unavailable_or_invalid_measurements_never_reach_the_investment_adapter(self):
+        self.row["known_at"] = "2026-01-03T09:05:00+09:00"
+        self.assertEqual(self.convert().output["value"], 100)
+        self.from_capture = lambda *_args, **_kwargs: self.fail("Unexpected investment conversion")
+        for key, value in (("known_at", "2026-01-03T00:05:01Z"), ("known_at", "2026-01-02T22:59:59Z"),
+                           ("event_time", "2026-01-03T00:06:00Z"), ("event_time", "2026-01-03T00:00:00"),
+                           ("value", {}), ("value", []), ("value", True), ("value", "  ")):
+            with self.subTest(field=key, value=value):
+                original = deepcopy(self.row)
+                self.row[key] = value
+                with self.assertRaises(ValueError):
+                    self.convert()
+                self.assertEqual(self.records[-1]["phase"], "input")
+                self.row = original
+        self.cutoff = "2026-01-03T00:04:59.999999Z"
+        with self.assertRaisesRegex(ValueError, "cutoff"):
+            self.convert()
+        self.assertEqual(self.records[-1]["phase"], "input")
 
     def test_provenance_fields_from_collector(self):
         self.row["_source_capture_id"] = self.row.pop("source_capture_id")

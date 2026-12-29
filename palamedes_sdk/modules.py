@@ -82,6 +82,7 @@ class Module:
     supporting_domains: tuple[str, ...] = ()
     observation_fields: Optional[tuple[str, str]] = None
     consumes_observation: bool = False
+    check_input: Optional[Callable[[dict], Optional[bool]]] = None
 
     def __post_init__(self):
         if not _ids((self.domain, self.version)):
@@ -97,6 +98,8 @@ class Module:
             raise ValueError("Expected a boolean observation policy")
         if not callable(self.execute) or not callable(self.verify):
             raise TypeError("Module requires execution and verification callbacks")
+        if self.check_input is not None and not callable(self.check_input):
+            raise TypeError("Input check must be callable")
         object.__setattr__(self, "techniques", tuple(self.techniques))
         if isinstance(self.supporting_domains, str):
             raise ValueError("Supporting domains must be a sequence of names")
@@ -211,6 +214,10 @@ def run_module(module: Module, request: str, inputs: dict, *,
             snapshot["upstream"] = consume(module.upstream_domain)
             receipt["parent_id"] = parent.receipt_id
         receipt["input_id"] = fingerprint(snapshot)
+        if module.check_input is not None:
+            verdict = module.check_input(deepcopy(snapshot))
+            if verdict is not None and verdict is not True:
+                raise ValueError("Module input rejected")
         guidance = expert_prompt(request, module.domain, module.techniques, enabled=enabled,
                                  supporting_domains=module.supporting_domains)
         receipt["terms"] = [item["term"] for item in guidance.get("techniques", [])]

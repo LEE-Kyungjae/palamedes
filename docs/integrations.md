@@ -106,6 +106,34 @@ draft and `selected` identifies the accepted prompt. The verifier can also read
 version 1 receipts, which lack per-stage fingerprints. Retaining a term alone
 does not show that the plan applies it correctly.
 
+### Checking a licensed source
+
+Before conversion, the Quant module checks the selected artifact, row index,
+staging location and time order. A capture with `license_policy` set to
+`entitlement:<id>` also requires the investment host's checker and an explicit
+purpose. In a host with a registered ledger entry, pass the time of use
+separately from the decision cutoff.
+
+```python
+from functools import partial
+from capture_evidence_verifier import verify_capture_artifact_link
+from investment_intelligence.adapters.dataground import DataGroundEvidenceAdapter
+from palamedes_sdk.evidence_modules import capture_to_quant
+from investment_intelligence.data_entitlement import require_data_entitlement
+
+use = dict(provider=provider, dataset_id=dataset_id, purpose="automated_research", as_of=use_time)
+result = capture_to_quant(
+    capture, artifact, row, cutoff=decision_time, verify_link=verify_capture_artifact_link,
+    from_capture=DataGroundEvidenceAdapter.from_capture, record=receipts.append,
+    use=use, require_entitlement=partial(require_data_entitlement, ledger),
+)
+```
+
+The checker must return the matching entitlement. A missing, expired or
+out-of-scope grant stops conversion. Results produced with this checker stay
+local and cannot be exported with `export_observation`. For other policy formats
+the host remains responsible for checking use and disclosure.
+
 ## Custom cognition providers
 
 Provider selection is registry-based. A host can add a provider without

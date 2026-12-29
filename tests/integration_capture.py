@@ -5,15 +5,22 @@ PYTHONPATH=.:../dataground/api/app/services:../laplaces-demon/src python tests/i
 """
 
 import json
+import tempfile
 import unittest
+from functools import partial
 
 from capture_evidence_verifier import verify_capture_artifact_link
 from investment_intelligence.adapters.dataground import DataGroundEvidenceAdapter
+from investment_intelligence.data_entitlement import (
+    DataEntitlement, register_data_entitlement, require_data_entitlement,
+)
+from investment_intelligence.ledger import InvestmentLedger
 from provenance import apply_standard_provenance
 
 import test_module_contract
 from palamedes_observe import fingerprint
 from palamedes_planning_brief import generate_planning_brief, verify_planning_generation
+from palamedes_sdk.evidence_modules import capture_to_quant
 from palamedes_sdk.modules import Observation
 from test_expert_prompt import RecordingProvider
 from test_module_boundaries import SourceLinkCases
@@ -22,6 +29,43 @@ from test_module_boundaries import SourceLinkCases
 class HostAdapterTests(SourceLinkCases, test_module_contract.CaptureTests):
     verify_link = staticmethod(verify_capture_artifact_link)
     from_capture = staticmethod(DataGroundEvidenceAdapter.from_capture)
+
+    def test_temporary_research_ledger_binds_dataset_purpose_and_use_time(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            ledger = InvestmentLedger(temporary)
+            item = DataEntitlement(
+                provider="demo", dataset_id="inventory", license_document_reference="fixture",
+                license_document_sha256=fingerprint("synthetic"), effective_at="2026-01-01T00:00:00Z",
+                registered_at="2026-01-04T00:00:00Z", expires_at="2026-02-01T00:00:00Z",
+                permitted_purposes=("automated_research",), raw_retention_allowed=False,
+                derived_display_allowed=False, redistribution="prohibited", verified_by="test-fixture",
+            )
+            self.capture.update(license_policy=f"entitlement:{item.entitlement_id}")
+            use = dict(provider="demo", dataset_id="inventory", purpose="automated_research",
+                       as_of="2026-01-05T00:00:00Z")
+
+            def convert(scope):
+                return capture_to_quant(
+                    self.capture, self.artifact, self.row, cutoff=self.cutoff,
+                    verify_link=self.verify_link, from_capture=self.from_capture, record=self.records.append,
+                    use=scope, require_entitlement=partial(require_data_entitlement, ledger),
+                )
+
+            with self.assertRaises(PermissionError):
+                convert(use)
+            register_data_entitlement(ledger, item)
+            verified = convert(use)
+            self.assertEqual(verified.receipt["status"], "verified")
+            with self.assertRaises(ValueError):
+                verified.checked_observation()
+            self.assertNotIn("license_document", str(self.records))
+            for changed in ({"purpose": "backtesting"}, {"dataset_id": "other"}, {"provider": "other"},
+                            {"as_of": item.expires_at}, {"as_of": "2026-01-03T23:59:59Z"}):
+                with self.subTest(changed=changed):
+                    with self.assertRaises(PermissionError):
+                        convert(dict(use, **changed))
+                    self.assertEqual(self.records[-1]["phase"], "input")
+            self.assertEqual(len(ledger.records("source.entitlement_registered")), 1)
 
     def test_standard_provenance_through_both_hosts(self):
         original = dict(self.row, raw_uri=self.artifact["storage_uri"], checksum=self.artifact["checksum"])

@@ -99,6 +99,33 @@ python3 palamedes.py planning-verify --mission "$run/plan/mission.json" \
 버전 1 기록도 읽을 수 있지만 단계별 지문은 없습니다. 원어가 남아 있는지만으로는
 기획안이 해당 기법을 올바르게 적용했는지 판단할 수 없습니다.
 
+### 이용권이 필요한 자료
+
+Quant 모듈은 변환 전에 선택한 원본과 행 번호, 스테이징 위치, 시각 순서를 대조합니다.
+수집 기록의 `license_policy`가 `entitlement:<id>` 형식이면 투자 커널의 이용권 검사
+함수와 사용 목적도 필요합니다. 원장에 이용권을 등록한 호스트에서 아래처럼 자료 사용
+시각과 판단 기준 시각을 각각 지정합니다.
+
+```python
+from functools import partial
+from capture_evidence_verifier import verify_capture_artifact_link
+from investment_intelligence.adapters.dataground import DataGroundEvidenceAdapter
+from palamedes_sdk.evidence_modules import capture_to_quant
+from investment_intelligence.data_entitlement import require_data_entitlement
+
+use = dict(provider=provider, dataset_id=dataset_id, purpose="automated_research", as_of=use_time)
+result = capture_to_quant(
+    capture, artifact, row, cutoff=decision_time, verify_link=verify_capture_artifact_link,
+    from_capture=DataGroundEvidenceAdapter.from_capture, record=receipts.append,
+    use=use, require_entitlement=partial(require_data_entitlement, ledger),
+)
+```
+
+검사 함수가 일치하는 이용권을 반환해야 합니다. 등록되지 않았거나 만료됐거나 사용 범위를
+벗어난 경우 변환을 중단합니다. 이 검사 함수를 거친 결과는 로컬에서만 사용하며
+`export_observation`으로 내보낼 수 없습니다. 다른 형식의 정책은 호스트에서 사용 권한과
+공유 범위를 확인해야 합니다.
+
 ## Custom cognition provider
 
 Provider 선택은 registry 기반입니다. Host는 CLI parser를 만들거나
