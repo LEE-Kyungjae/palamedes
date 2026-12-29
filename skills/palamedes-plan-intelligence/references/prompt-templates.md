@@ -1,28 +1,32 @@
-# Prompt Templates
+# Planning prompts and commands
 
-Use these when invoking `$palamedes-plan-intelligence`.
+## Existing plan
 
-## Codex Prompt
+Use `$palamedes-plan-intelligence` to review this workspace's direction, success metric, horizon and risks. Compare at least one alternative under the same constraints. Check which of the eight insight areas lack support. Show what changed since the last review and which decision needs evidence. Keep the plan unchanged unless I request edits.
 
-Use `$palamedes-plan-intelligence` in this repo and keep the work plan-only.
-Run `python3 palamedes.py show` and `python3 palamedes.py qa` first.
-Then improve long-horizon plan quality using:
-- `planning_horizon`, `review_cadence`, `phase_plan`
-- 8 insight axes coverage
-Add structured evidence and hypothesis entries when signals are weak:
-- `python3 palamedes.py evidence --claim "<claim>" --source "<source>" --confidence 70 --axis <axis>`
-- `python3 palamedes.py hypothesis --hypothesis "<statement>" --metric "<metric>" --target "<target>" --window "<window>"`
-Generate and apply an insight pack if needed:
-`python3 palamedes.py insight --topic "<topic>" --references "<r1,r2,r3>" --apply`
-Close each cycle with:
-`python3 palamedes.py review --period "<week-or-month>" --signals "<s1,s2>" --apply`
-Return only planning summary, risk signals, and next planning questions.
+## Selected mission
 
-## Claude Prompt
+Use `$palamedes-plan-intelligence` to preview this mission with the approved Quant comparison and DataGround inventory. Preserve the cutoff and source order. Show which techniques match, how to test them and what an additional review would cost. Stop at the offline preview.
 
-Use `$palamedes-plan-intelligence` for planning only.
-Do not provide implementation steps.
-Start with `show` and `qa`, then improve plan quality and long-horizon structure.
-If insight depth is low, run the insight command and apply results.
-Then run cycle review with period and signals to produce replan questions.
-Finish with: direction statement, horizon/cadence, top risks, and unresolved planning questions.
+## Workspace examples
+
+Use the intended workspace. Replace placeholders with supported values. These two commands preview changes in an initialized workspace.
+
+```sh
+python3 -m palamedes insight --topic "<topic>" --references "<verified reference>,<counterexample>"
+python3 -m palamedes review --period "<period>" --signals "<first signal>,<second signal>"
+```
+
+Append `--apply` to the corresponding command when the user wants to save its results. The commands below write plan data or events. Choose only the relevant commands. Use a supported integer confidence from 0 to 100. The horizon and phase names illustrate the format.
+
+```sh
+python3 -m palamedes ideate --profile "<profile>" --interests "<a>,<b>" --count 5
+python3 -m palamedes plan --goal "<goal>" --success-metric "<metric>" --deadline "YYYY-MM-DD"
+python3 -m palamedes plan --planning-horizon "12 weeks" --review-cadence weekly \
+  --phase-plan "framing,validation,refinement"
+python3 -m palamedes evidence --claim "<observation>" --source "<source>" --axis market --confidence "<confidence>"
+python3 -m palamedes hypothesis --hypothesis "<claim>" --metric "<metric>" --target "<target>" --window "<period>" --confidence "<confidence>"
+python3 -m palamedes replan --evidence "<observed change>" --direction-insight "<implication>"
+```
+
+Use `python3 -m palamedes plan --help` and `python3 -m palamedes replan --help` for field names. Confirm the updated values and any remaining QA failures.
