@@ -115,7 +115,7 @@ Python에서는 `generate_planning_brief`에 `supporting_domains=("quant", "coll
 
 ### 근거를 제공할 모듈 버전 지정하기
 
-기획에 Quant 2와 3의 관찰만 받으려면 `planning-brief`와 `planning-verify` 양쪽에
+기획에 Quant 2와 3의 관찰만 받으려면 `prompt-preview`, `planning-brief`, `planning-verify`에
 `--evidence-from quant 2 --evidence-from quant 3`을 지정하세요. 이 옵션을 쓰면
 근거가 한 건 이상 필요합니다. 직접 인용한 각 모듈의 분야와 버전이 허용한 쌍과
 정확히 일치해야 합니다. 그 앞의 수집 기록은 계속 검증하므로 목록에 추가할 필요가 없습니다.
@@ -127,7 +127,7 @@ from palamedes_sdk.modules import SourcePolicy
 policy = SourcePolicy((("quant", "2"), ("quant", "3")))
 ```
 
-Python에서는 `Module`, `generate_planning_brief`, `verify_planning_generation`에
+Python에서는 `Module`, `preview_planning_prompt`, `generate_planning_brief`, `verify_planning_generation`에
 `source_policy=policy`를 넘깁니다. 검증할 때는 호스트가 허용 목록을 다시 지정합니다.
 이번에 목록을 대조했을 때만 기획 결과 요약에 `source_policy_checked`가 표시됩니다.
 발급자 신원과 공개 권한은 호스트가 따로 확인해야 합니다.
@@ -191,7 +191,7 @@ python3 -m palamedes prompt-preview --module quant --request-file "$run/request.
 한도가 7이면 검토를 시작할 수 있습니다. 보정과 재검토까지는 총 8회가 필요해서
 `calls.can_cover_repair`가 거짓입니다. 보정 단계 자체가 없는 경우 이 값은
 `null`입니다. 한도가 부족해도 미리보기는 결과를 출력합니다. `calls.can_start`는
-호출 수만 따집니다. 저장된 단계, 자료의 유효성, 모델 접속 여부는 검사하지 않습니다.
+호출 수만 따집니다. 저장된 검토 단계와 모델 접속 여부는 검사하지 않습니다.
 
 수집과 Quant는 각각 자기 분야의 기법만 고릅니다. 별도 분야는 `--expert-catalog`로
 불러와 `--module`에 해당 분야 이름을 지정하세요. 모델을 쓰는 후속 업무가 있다면
@@ -203,6 +203,37 @@ SDK의 `preview_module_prompt(module, request, depth=3, reserved_calls=2)`처럼
 `palamedes_sdk.expert_review.preview_module_prompt`는 모델을 호출하지 않습니다.
 실행 후 `request_id`와 `guidance_id`를 실행 기록과 대조하세요. 미리보기는
 요청 원문을 출력하지 않지만 선택한 용어표의 지침과 출처는 표시합니다.
+
+### 미리 본 근거로 기획하기
+
+`quant-verify --export-evidence`로 저장한 `pair.json`이 있다면 아래처럼 미션과
+함께 검사하세요. 이 예시는 Quant 2의 관찰을 받습니다. 저장 파일까지 검사한
+Quant 3을 썼다면 두 명령의 허용 버전을 모두 3으로 바꾸세요.
+
+```bash
+python3 -m palamedes prompt-preview --mission "$run/mission.json" \
+  --evidence pair.json --evidence-from quant 2 > "$run/preview.json"
+```
+
+미리보기는 실행 기록의 연결, 관찰 원문과 순서, 중복 ID, 자료 크기와 허용 버전을
+확인합니다. `source_count`는 관찰 수입니다. `input_id`에는 미션과 맥락, 기획 설정,
+관찰 내용이 반영됩니다. 같은 관찰을 다른 출처가 제공한 경우 `parent_id` 또는
+`parent_ids`로 구분합니다. 원문과 파일 경로는 미리보기에 싣지 않습니다.
+
+근거와 별도 기획 설정 없이 미션만 대조할 때는 `prompt-preview --bind-inputs`를
+쓰세요. Python에서는 `preview_planning_prompt(mission, bind_inputs=True)`로
+호출합니다. 기본 미리보기에는 입력 지문이 없어 실행 조건으로 쓸 수 없습니다.
+
+다음 명령은 모델을 호출합니다. `--expect-preview`를 지정하면 호출 전에 미리보기를
+다시 계산합니다. 입력, 출처, 허용 목록, 선택한 지침이나 호출 한도가 달라지면
+중단합니다. `--context-file`, `--plan-scale`, `--planning-stage`를 썼다면 같은 값으로
+실행하세요. 원본 파일을 다시 수집하거나 발급자 신원을 확인하지는 않습니다.
+
+```bash
+python3 -m palamedes planning-brief --mission "$run/mission.json" \
+  --evidence pair.json --evidence-from quant 2 --expect-preview "$run/preview.json" \
+  --output "$run/brief.json" > "$run/receipt.json"
+```
 
 ### 공통 용어표와 모듈 용어표 함께 쓰기
 
