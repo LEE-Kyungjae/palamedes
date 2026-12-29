@@ -3864,6 +3864,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--receipt", required=True, help="JSON summary printed by planning-brief.")
     s.add_argument("--mission", help="Check the original mission record too.")
     s.add_argument("--context-file", help="Recheck the original planning context and input fingerprint.")
+    s.add_argument("--review-summary", action="store_true",
+                   help="List reviewed terms, candidate checks, new and reused calls, and recorded token counts.")
     s.set_defaults(func=cmd_planning_verify)
 
     s = sub.add_parser(

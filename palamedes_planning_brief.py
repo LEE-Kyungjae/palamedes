@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, Optional, Union
 
 from palamedes_sdk.expert_catalog import read_catalogs
 from palamedes_sdk.expert_review import preview_module_prompt, run_prompt_review
+from palamedes_sdk.review_summary import _planning_review_summary
 from palamedes_sdk.planning_checks import planning_status, record_planning_checks, verify_planning_checks
 from palamedes_sdk.expert_domains import (
     domain_techniques, planning_field_advice, planning_selection, planning_techniques,
@@ -497,10 +498,12 @@ def _verify_guidance(generation, receipt, mission_record):
         raise ValueError("Unsupported planning module version")
     if receipt["version"] == "1" and "expert_review" in generation:
         raise ValueError("Unexpected review record on a legacy receipt")
+    review = {}
     if stages and receipt["version"] == "2":
         request = None if mission_record is None else json.dumps(
             _mission_payload(mission_record), ensure_ascii=False, sort_keys=True)
         verify_refinement(guidance, stages, generation.get("expert_review"), reviewed, request=request)
+        review = generation["expert_review"]
         if applied_guidance(guidance, generation["expert_review"], reviewed) != generation["expert_prompt"]:
             raise ValueError("Planning techniques differ from the reviewed selection")
     elif stages:
@@ -509,6 +512,7 @@ def _verify_guidance(generation, receipt, mission_record):
         replay = refine_prompt("", guidance, lambda stage, inputs: stages.get(stage), depth=depth)
         if replay["stages"] != stages or replay["prompt"] != reviewed:
             raise ValueError("Planning guidance review mismatch")
+        review = replay["review"]
     elif reviewed is not None or "expert_review" in generation:
         raise ValueError("Reviewed planning guidance requires saved stages")
     usage = generation.get("provider_usage")
@@ -524,11 +528,15 @@ def _verify_guidance(generation, receipt, mission_record):
                 or _fingerprint(resumed) != _fingerprint(
                     _resume_summary(generation.get("expert_review"), usage, resumed.get("reused_calls")))):
             raise ValueError("Planning review resume mismatch")
+    return review
 
 
 def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), mission_record=None,
-                               context=None, assess=None, source_policy: Optional[SourcePolicy] = None):
+                               context=None, assess=None, source_policy: Optional[SourcePolicy] = None,
+                               include_review_summary: bool = False):
     """Recheck a saved local result and its receipt chain without contacting a provider."""
+    if type(include_review_summary) is not bool:
+        raise ValueError("Expected a boolean review summary option")
     if not isinstance(parents, (list, tuple)):
         raise ValueError("Expected a list of parent receipts")
     chain = [*parents, receipt]
@@ -578,8 +586,8 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
     evidence_ids.extend(item["evidence_id"] for item in items)
     if receipt["evidence_ids"] != evidence_ids:
         raise ValueError("Planning evidence differs from receipt")
-    _verify_guidance(generation, receipt, mission_record)
-    return {
+    review = _verify_guidance(generation, receipt, mission_record)
+    report = {
         "valid": True, "receipt_id": receipt_id, "mission_checked": mission_record is not None,
         **({"source_policy_checked": True} if source_policy is not None else {}),
         **verify_planning_checks(generation, receipt, mission_record, context, assess),
@@ -588,6 +596,9 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
         "planning_brief_id": generation["planning_brief"]["planning_brief_id"],
         "call_count": generation["call_count"], "execution_authority_issued": False,
     }
+    if include_review_summary:
+        report["review_summary"] = _planning_review_summary(generation, receipt, review)
+    return report
 
 
 def _require_new_output(path: Path) -> None:
@@ -684,6 +695,7 @@ def cmd_planning_verify(args: Any) -> None:
     report = verify_planning_generation(
         _read_object(args.generation), summary.get("receipt"), summary.get("receipt_id"),
         parents=summary.get("parents", ()), mission_record=_read_object(args.mission) if args.mission else None,
+        include_review_summary=getattr(args, "review_summary", False),
         source_policy=_source_policy(args),
         context=context,
     )
