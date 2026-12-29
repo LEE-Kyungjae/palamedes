@@ -22,6 +22,21 @@ class HostSeriesTests(QuantComparisonCases, unittest.TestCase):
     def make_point(**kwargs):
         return MetricPoint(**kwargs).to_dict()
 
+    def test_late_source_with_an_earlier_metric_timestamp_fails_before_resolution(self):
+        with tempfile.TemporaryDirectory() as parent:
+            ledger = InvestmentLedger(parent)
+            for item in (self.base, self.sample(2, 110, collected=4)):
+                point = dict(item.point, collected_at=item.point["event_time"])
+                evidence = item.evidence.output
+                with patch("investment_intelligence.ledger.utc_now", return_value=day(3)):
+                    ledger.append_many([("evidence.registered", evidence["evidence_id"], evidence),
+                                        ("metric.observed", point["point_id"], point)])
+            head = ledger.fingerprint
+            self.assertTrue(ledger.verify()["valid"])
+            with self.assertRaisesRegex(ValueError, "times"):
+                metric_samples_from_ledger(ledger, self.fail, **self.query)
+            self.assertEqual(ledger.fingerprint, head)
+
     def test_late_ledger_events_do_not_trigger_resolution_before_registration(self):
         later = "2026-01-03T00:00:00.000000001Z"
         for event_type in ("metric.observed", "evidence.registered"):

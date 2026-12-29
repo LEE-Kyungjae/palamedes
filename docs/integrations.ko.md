@@ -806,8 +806,13 @@ result = compare_quant_observations(samples, record=receipts.append, **query)
 verify_quant_comparison(result, samples, **query)
 ```
 
-원장을 읽을 때는 조회 중 기록이 바뀌지 않았는지, 지표와 근거가 언제 등록됐는지
-확인합니다. 원장을 쓰지 않는 호스트는 `MetricSample(point.to_dict(), quant_outcome,
+원장을 열기 전에 대상과 지표, 비교 기간을 확인합니다. 원장 기록의 일관성과
+두 등록 시각을 확인한 뒤 첫 `resolve` 호출 전에 비교 대상인 모든 지표를 등록된
+근거와 대조합니다. 발생·공개·수집 시각, 관측값, 단위, 수정본, 대상, 근거 ID 중
+하나라도 다르면 조회를 중단합니다. 지표의 날짜만 바꿔도 기준 시각에 볼 수 있었던
+근거와의 불일치를 감지합니다. 조회한 결과는 등록된 근거와 수집 기록에 다시 대조합니다.
+
+원장을 쓰지 않는 호스트는 `MetricSample(point.to_dict(), quant_outcome,
 collection_receipt)` 목록을 직접 전달할 수 있습니다. 두 날짜의 수정본을 모두 전달하세요.
 최신 값만 조회하면 판단 시점에 실제로 사용할 수 있었던 이전 값이 빠질 수 있습니다.
 
