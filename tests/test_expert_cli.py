@@ -143,6 +143,21 @@ class ExpertCliTests(unittest.TestCase):
                 self.assertFalse(self.output.exists())
                 self.assertFalse(self.calls)
 
+    def test_reduced_observation_file_and_ambiguous_input(self):
+        source = local_observation()
+        packet = source.export_observation()
+        evidence = self.root / "observation.json"
+        evidence.write_text(json.dumps(dict(packet, output=source.output)), encoding="utf-8")
+        self.assertIn("Ambiguous", self.cli("--evidence", str(evidence), success=False))
+        self.assertFalse(self.calls)
+        evidence.write_text(json.dumps(packet), encoding="utf-8")
+        cite(self.responses[1], packet["observation"])
+        summary = self.cli("--evidence", str(evidence))
+        self.assertTrue(self.verify_saved(summary)["valid"])
+        for path in (evidence, self.output):
+            self.assertNotIn("private-path", path.read_text(encoding="utf-8"))
+        self.assertEqual(len(self.calls), 2)
+
     def test_unverified_revision_is_never_published(self):
         evidence = self.root / "source.json"
         evidence.write_text(json.dumps(vars(local_observation())), encoding="utf-8")
@@ -168,6 +183,15 @@ class ExpertCliTests(unittest.TestCase):
         self.assertEqual(summary["receipt"]["terms"], [])
         self.assertEqual(len(self.calls), 2)
         self.assertNotIn("expert_prompt", self.calls[0])
+
+    def test_request_exclusion_skips_explicit_review_depth(self):
+        self.mission.write_text(json.dumps({"mission": "용어 보강은 꺼. 백테스트를 검토해"}), encoding="utf-8")
+        summary = self.cli("--expert-depth", "4", "--expert-domain", "quant", "--max-calls", "2")
+        self.assertEqual(summary["receipt"]["terms"], [])
+        self.assertEqual(self.verify_saved(summary)["call_count"], 2)
+        for payload in self.calls:
+            self.assertNotIn("expert_prompt", payload)
+            self.assertEqual(payload["mission"]["mission"], "용어 보강은 꺼. 백테스트를 검토해")
 
     def test_review_and_usage(self):
         self.responses[:0] = [{"text": "criteria"}, {"Point-in-Time Analysis": "cutoff"},

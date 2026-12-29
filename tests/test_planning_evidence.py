@@ -8,7 +8,7 @@ from palamedes_evidence_bundle import MAX_TEXT_CHARS
 from palamedes_mission import validate_scale_adaptive_planning_brief
 from palamedes_observe import fingerprint
 from palamedes_planning_brief import generate_planning_brief, verify_planning_generation
-from palamedes_sdk.modules import Module, Outcome, run_module, verify_receipt_chain
+from palamedes_sdk.modules import Module, Observation, Outcome, run_module, verify_receipt_chain
 from test_expert_prompt import RecordingProvider
 from test_palamedes_planning_brief import direction_brief
 
@@ -117,6 +117,38 @@ class ObservationTests(unittest.TestCase):
                 self.plan(provider)
             self.assertEqual(provider.calls, 0)
             self.assertEqual(self.records[-1]["status"], "rejected")
+
+    def test_export_contains_no_private_output_and_cannot_replace_a_full_outcome(self):
+        packet = self.parent.export_observation()
+        self.assertNotIn("private-path", json.dumps(packet))
+        restored = Observation.from_dict(json.loads(json.dumps(packet)))
+        self.assertEqual(restored.checked_observation("inventory"), self.observation)
+        with self.assertRaises(ValueError):
+            restored.checked_observation("wrong-domain")
+        packet["observation"]["statement"] = "changed"
+        self.assertEqual(restored.checked_observation(), self.observation)
+        with self.assertRaises(ValueError):
+            Observation.from_dict(packet)
+        module = Module("other", "1", (), lambda *_: self.fail("must not execute"), lambda *_: ("id",))
+        with self.assertRaisesRegex(ValueError, "upstream outcome"):
+            run_module(module, "", {}, parent=restored, record=self.records.append)
+        self.assertEqual(self.records[-1]["phase"], "input")
+
+    def test_export_rejects_extra_data_incomplete_chains_and_modified_sources(self):
+        for key, value in [("output", {"private": True}), ("parents", [self.parent.receipt]),
+                           ("receipt_id", ""), ("observation", dict(self.observation, more="other"))]:
+            with self.subTest(field=key):
+                packet = self.parent.export_observation()
+                packet[key] = value
+                with self.assertRaises(ValueError):
+                    Observation.from_dict(packet)
+        restored = Observation.from_dict(self.parent.export_observation())
+        restored.receipt["domain"] = "other"
+        with self.assertRaises(ValueError):
+            restored.to_dict()
+        self.parent.output["internal"] = "changed"
+        with self.assertRaises(ValueError):
+            self.parent.export_observation()
 
     def test_replay_binds_mission_body_even_if_host_fingerprint_is_unchanged(self):
         provider = RecordingProvider([])

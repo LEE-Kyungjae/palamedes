@@ -8,11 +8,11 @@ import json
 import os
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Union
 
 from palamedes_sdk.expert_domains import PLANNING, planning_techniques
 from palamedes_sdk.expert_prompt import Technique, load_techniques, refine_prompt
-from palamedes_sdk.modules import Module, Outcome, run_module, verify_receipt_chain
+from palamedes_sdk.modules import Module, Observation, Outcome, run_module, verify_receipt_chain
 from palamedes_chat import _provider_json, provider_from_config
 from palamedes_evidence_bundle import MAX_TEXT_CHARS
 from palamedes_mission import validate_scale_adaptive_planning_brief
@@ -158,7 +158,7 @@ def generate_planning_brief(
     supporting_domains: tuple[str, ...] = (),
     max_calls: Optional[int] = None,
     record: Optional[Callable[[dict], None]] = None,
-    evidence: Optional[Outcome] = None,
+    evidence: Optional[Union[Outcome, Observation]] = None,
 ) -> Dict[str, Any]:
     """Keep the planning wire format while allowing hosts to record module outcomes."""
     def execute(inputs, guidance):
@@ -347,10 +347,7 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
     observation = generation.get("source_observation")
     if parents:
         producer = parents[-1]
-        if (not isinstance(observation, dict)
-                or producer.get("observation_id") != _fingerprint(observation)
-                or observation.get("evidence_id") not in producer["evidence_ids"]):
-            raise ValueError("Planning observation differs from parent receipt")
+        Observation(observation, producer, receipt["parent_id"], tuple(parents[:-1])).checked_observation()
     elif "source_observation" in generation:
         raise ValueError("Missing parent observation receipt")
 
@@ -442,12 +439,13 @@ def cmd_planning_brief(args: Any) -> None:
     evidence, parents = None, []
     if getattr(args, "evidence", None):
         source = _read_object(args.evidence)
-        ancestors = source.get("parents", [])
-        if not isinstance(ancestors, list):
-            raise ValueError("Expected a list of parent receipts")
-        evidence = Outcome(source.get("receipt"), source.get("output"), source.get("receipt_id"))
-        parents = [*ancestors, evidence.receipt]
-        verify_receipt_chain(parents, evidence.receipt_id)
+        if "output" in source:
+            if "observation" in source:
+                raise ValueError("Ambiguous evidence input")
+            outcome = Outcome(source.get("receipt"), source["output"], source.get("receipt_id"))
+            source = outcome.export_observation(parents=source.get("parents", []))
+        evidence = Observation.from_dict(source)
+        parents = [*evidence.parents, evidence.receipt]
     context = ""
     if args.context_file:
         context = Path(args.context_file).expanduser().resolve().read_text(encoding="utf-8")

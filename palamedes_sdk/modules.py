@@ -5,7 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 from math import isfinite
-from typing import Callable, Optional
+from typing import Callable, Optional, Union
 
 from palamedes_observe import fingerprint
 
@@ -111,6 +111,43 @@ class Module:
 
 
 @dataclass(frozen=True)
+class Observation:
+    """A citation and its local receipt chain, without the producer's full output."""
+
+    observation: dict
+    receipt: dict
+    receipt_id: str
+    parents: tuple[dict, ...] = ()
+
+    def checked_observation(self, domain: Optional[str] = None) -> dict:
+        verify_receipt_chain([*self.parents, self.receipt], self.receipt_id)
+        data = deepcopy(self.observation)
+        fields = self.receipt.get("observation_fields")
+        if (not isinstance(data, dict) or set(data) != {"evidence_id", "statement"}
+                or (domain is not None and self.receipt["domain"] != domain)
+                or not isinstance(fields, list) or len(fields) != 2
+                or not _ids(fields) or fields[0] == fields[1]
+                or self.receipt.get("observation_id") != fingerprint(data)):
+            raise ValueError("Invalid source observation")
+        return _observation(data, ("evidence_id", "statement"), self.receipt["evidence_ids"])
+
+    def to_dict(self) -> dict:
+        return {"observation": self.checked_observation(), "receipt": deepcopy(self.receipt),
+                "receipt_id": self.receipt_id, "parents": deepcopy(list(self.parents))}
+
+    @classmethod
+    def from_dict(cls, data: dict) -> Observation:
+        if not isinstance(data, dict) or not isinstance(data.get("parents", []), list):
+            raise ValueError("Expected an observation and parent receipts")
+        if set(data) - {"observation", "receipt", "receipt_id", "parents"}:
+            raise ValueError("Unexpected observation fields")
+        result = cls(deepcopy(data.get("observation")), deepcopy(data.get("receipt")),
+                     data.get("receipt_id"), tuple(deepcopy(data.get("parents", []))))
+        result.checked_observation()
+        return result
+
+
+@dataclass(frozen=True)
 class Outcome:
     receipt: dict
     output: dict
@@ -138,10 +175,16 @@ class Outcome:
             raise ValueError("Observation fingerprint mismatch")
         return observation
 
+    def export_observation(self, *, parents=()) -> dict:
+        """Check the original result before serializing only what the next host needs."""
+        if not isinstance(parents, (list, tuple)):
+            raise ValueError("Expected a list of parent receipts")
+        return Observation(self.checked_observation(), self.receipt, self.receipt_id, tuple(parents)).to_dict()
+
 
 def run_module(module: Module, request: str, inputs: dict, *,
                record: Callable[[dict], None], enabled: bool = True,
-               parent: Optional[Outcome] = None) -> Outcome:
+               parent: Optional[Union[Outcome, Observation]] = None) -> Outcome:
     """Only publish a verified result after the host accepts its receipt."""
     if not callable(record):
         raise TypeError("A receipt recorder is required")
@@ -161,7 +204,8 @@ def run_module(module: Module, request: str, inputs: dict, *,
         snapshot = deepcopy(inputs)
         _check_data(snapshot)
         if parent is not None:
-            if not isinstance(parent, Outcome):
+            if not isinstance(parent, Outcome) and not (
+                    module.consumes_observation and isinstance(parent, Observation)):
                 raise ValueError("Expected an upstream outcome")
             consume = parent.checked_observation if module.consumes_observation else parent.checked_output
             snapshot["upstream"] = consume(module.upstream_domain)

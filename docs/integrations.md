@@ -52,6 +52,52 @@ A host should:
 4. Return observable outcomes without declaring attribution prematurely.
 5. Respect fingerprint conflicts and restore lineage.
 
+## Local modules and planning evidence
+
+The [offline example](../examples/verified_planning.py) uses DataGround's capture
+verifier and the investment adapter with one synthetic inventory row. Run it from
+the Palamedes checkout with Python 3.11+ and the investment dependencies. Adjust
+the sibling paths for your checkouts. Only the first Python process imports the
+two hosts. The planner uses fixed responses. No model or database is required.
+
+```bash
+run="$(mktemp -d)"
+PYTHONPATH=.:../dataground/api/app/services:../laplaces-demon/src \
+  python3 examples/verified_planning.py collect "$run/observation.json"
+PYTHONPATH=. python3 examples/verified_planning.py plan "$run/observation.json" "$run/plan"
+python3 palamedes.py planning-verify --mission "$run/plan/mission.json" \
+  --generation "$run/plan/generation.json" --receipt "$run/plan/receipt.json"
+```
+
+Expect `domains` to list `collection`, `quant`, `planning` in order and `valid` to be
+true. The draft lacks a citation. The revision copies the verified statement
+and ID into one observed ledger entry. Set `--cutoff 2026-01-03T00:04:59Z` on
+`collect` with a fresh output path to test rejection one second before capture.
+
+Each [module](../palamedes_sdk/modules.py) supplies its own techniques, execution
+function and verifier. A verifier returns a tuple of evidence IDs or raises an
+exception. The host saves receipts in order through `record`. A producer can set
+`observation_fields=("evidence_id", "claim")` and call
+`outcome.export_observation(parents=receipts[:-1])` to share the ID, statement
+and receipts while keeping storage paths and raw rows local. The host must
+authorize disclosure of the statement and IDs. The example checks metadata,
+leaving verification of raw bytes and producer identity to the host.
+
+For a configured model, pass the observation file to `planning-brief --evidence`.
+Use a new `--output` path and save the command's JSON output as the receipt for
+`planning-verify`. The model receives the statement during drafting and revision.
+Only the exact observation can count as evidence in this mode. Other claims
+require a validation probe. Offline verification checks local consistency and
+does not grant execution authority.
+
+By default, planning selects up to three local techniques and calls the provider
+twice. Add `--expert-domain quant --expert-domain collection` to include those
+domains. `--expert-catalog` accepts a trusted UTF-8 TSV with the columns
+`domain`, `term`, `cues`, `action`, `check`, `source` in order. Separate cues with
+`|`. `--expert-depth 0` disables enrichment. Depths 2, 3 and 4 require 6, 7 and 8
+calls in total when a technique matches. One repair and recheck cost two more
+calls. Set `--max-calls` to bound the total.
+
 ## Custom cognition providers
 
 Provider selection is registry-based. A host can add a provider without

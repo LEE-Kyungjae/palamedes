@@ -48,6 +48,50 @@ idempotency key와 선택적 health gate를 지원합니다.
 4. 귀속을 성급히 단정하지 않고 관찰 가능한 outcome을 반환합니다.
 5. fingerprint conflict와 restore 계보를 존중합니다.
 
+## 로컬 모듈과 기획 근거
+
+[오프라인 예제](../examples/verified_planning.py)는 가상의 재고 한 건을 DataGround의
+수집 기록 검증기와 투자 분석 어댑터로 처리합니다. Python 3.11 이상과 투자 분석 패키지의
+의존성이 설치된 환경에서 Palamedes 저장소를 기준으로 실행하세요. 첫 명령의 두 저장소
+경로는 로컬 위치에 맞춰 바꾸면 됩니다. 수집 단계에서만 두 저장소를 불러옵니다.
+기획 단계는 고정 응답을 사용하므로 모델이나 데이터베이스가 필요하지 않습니다.
+
+```bash
+run="$(mktemp -d)"
+PYTHONPATH=.:../dataground/api/app/services:../laplaces-demon/src \
+  python3 examples/verified_planning.py collect "$run/observation.json"
+PYTHONPATH=. python3 examples/verified_planning.py plan "$run/observation.json" "$run/plan"
+python3 palamedes.py planning-verify --mission "$run/plan/mission.json" \
+  --generation "$run/plan/generation.json" --receipt "$run/plan/receipt.json"
+```
+
+검증 결과의 `domains`에 `collection`, `quant`, `planning`이 차례로 나오고 `valid`가
+참이면 통과입니다. 예제의 초안은 인용이 빠져 있습니다. 수정안은 검증된 원문과 ID를
+관찰 항목 한 곳에 인용합니다. 새 출력 경로를 지정하고 `collect`에
+`--cutoff 2026-01-03T00:04:59Z`를 추가하면 수집 1초 전에는 자료를 사용할 수 없어 실패합니다.
+
+각 [모듈](../palamedes_sdk/modules.py)은 분야별 기법과 실행 함수, 검증 함수를 제공합니다.
+검증 함수는 근거 ID를 튜플로 반환하거나 예외를 발생시킵니다. 호스트는 `record`로 실행
+기록을 순서대로 저장합니다. 생산 모듈이 `observation_fields=("evidence_id", "claim")`을
+지정하면 `outcome.export_observation(parents=receipts[:-1])`으로 근거 ID, 관찰 문장,
+실행 기록만 전달할 수 있습니다. 원본 행과 저장 경로는 생산 모듈에 남습니다. 호스트가
+문장과 ID의 공유 권한을 확인해야 합니다. 예제는 메타데이터를 대조합니다. 원본 파일의
+내용과 발급 주체의 신원은 호스트에서 확인합니다.
+
+설정한 모델을 쓰려면 `planning-brief --evidence`에 관찰 파일을 지정하세요. `--output`은
+새 경로로 지정하고 명령이 출력한 JSON을 `planning-verify`의 실행 기록으로 저장합니다.
+모델은 초안과 수정 단계에서 관찰 문장을 받습니다. 이 모드에서는 전달한 관찰만 근거로
+인정하며 나머지 주장에는 검증 방법을 적어야 합니다. 오프라인 검증은 로컬 기록의 일치
+여부를 확인하며 실행 권한을 부여하지 않습니다.
+
+기획 모듈은 기본으로 로컬 기법을 최대 세 개 고르고 모델을 두 번 호출합니다.
+`--expert-domain quant --expert-domain collection`으로 두 분야를 추가할 수 있습니다.
+`--expert-catalog`에는 신뢰하는 UTF-8 TSV 파일을 지정합니다. 열 순서는 `domain`,
+`term`, `cues`, `action`, `check`, `source`이며 검색어는 `|`로 구분합니다.
+`--expert-depth 0`은 보강을 끕니다. 일치하는 기법이 있으면 깊이 2, 3, 4에서 총 6회,
+7회, 8회를 호출합니다. 수정과 재검토를 한 차례 진행하면 두 번 더 호출합니다.
+`--max-calls`로 전체 호출 횟수를 제한할 수 있습니다.
+
 ## Custom cognition provider
 
 Provider 선택은 registry 기반입니다. Host는 CLI parser를 만들거나

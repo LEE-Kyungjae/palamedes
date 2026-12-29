@@ -14,6 +14,7 @@ from provenance import apply_standard_provenance
 import test_module_contract
 from palamedes_observe import fingerprint
 from palamedes_planning_brief import generate_planning_brief, verify_planning_generation
+from palamedes_sdk.modules import Observation
 from test_expert_prompt import RecordingProvider
 from test_module_boundaries import SourceLinkCases
 
@@ -40,11 +41,18 @@ class HostAdapterTests(SourceLinkCases, test_module_contract.CaptureTests):
 
         mission = {"mission": "Choose a review gate for the inventory series."}
         provider = RecordingProvider([])
-        observation = outcome.checked_observation()
+        with self.assertRaisesRegex(ValueError, "chain"):
+            outcome.export_observation()
+        packet = json.dumps(outcome.export_observation(parents=self.records[:-1]))
+        self.assertNotIn(self.artifact["storage_uri"], packet)
+        self.assertNotIn("transformation_lineage", packet)
+        restored = Observation.from_dict(json.loads(packet))
+        observation = restored.checked_observation("quant")
+        self.assertEqual(observation, outcome.checked_observation())
         provider.payloads[1]["knowledge_ledger"][0].update(
             status="observed", statement=self.row["claim"], evidence_ids=[outcome.output["evidence_id"]])
         generation = generate_planning_brief(mission, provider, planning_stage="direction",
-                                             evidence=outcome, record=self.records.append)
+                                             evidence=restored, record=self.records.append)
         self.assertFalse(generation["draft_validation"]["valid"])
         self.assertTrue(generation["final_validation"]["valid"])
         self.assertEqual(provider.inputs[1]["deterministic_validation_errors"],

@@ -43,6 +43,34 @@ class ExpertTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_techniques(io.StringIO(header + bad))
 
+    def test_skip_requests_do_not_spend_review_calls(self):
+        for request in ("용어 보강은 꺼. 승인 조건을 검토해", "승인 조건. 용어보강 금지",
+                        "승인 조건은 전문용어 보강을 생략해", "그만해. 승인 조건", "승인 조건만 보여줘",
+                        "승인 조건을 그대로 번역해 줘", "승인 조건을 원문 그대로", "가설 저장만 해줘",
+                        "Do not enhance terminology. Review the hypothesis.",
+                        "Disable expert terminology and review dependencies", "Show the hypothesis"):
+            with self.subTest(request=request):
+                provider = RecordingProvider([])
+                generated = generate_planning_brief({"mission": request}, provider, planning_stage="direction",
+                                                     expert_depth=4, max_calls=2)
+                self.assertNotIn("expert_prompt", generated)
+                self.assertEqual(provider.calls, 2)
+
+    def test_selective_exclusions_keep_work_on_other_targets(self):
+        for request, term in (
+            ("원본 수집은 유지하되 백테스트를 개선해", "Point-in-Time Analysis"),
+            ("keep the backtest, update dependencies", "Dependency Mapping"),
+            ("Do not change the existing hypothesis. Review Decision Gate.", "Decision Gate"),
+            ("가설 사용하지 말고 의존성을 줄여줘", "Dependency Mapping"),
+            ("가설을 검증하고 결과를 보여줘", "Validation Probe"),
+            ("Show results and improve the backtest", "Point-in-Time Analysis"),
+            ("중단 조건을 검토해", "Decision Gate"),
+        ):
+            with self.subTest(request=request):
+                prompt = expert_prompt(request, "planning", PLANNING + COLLECTION + QUANT,
+                                       supporting_domains=("quant", "collection"))
+                self.assertEqual([row["term"] for row in prompt["techniques"]], [term])
+
     def test_planning_default_and_bypass(self):
         mission = {"mission": {"mission_statement": "가설 검증", "non_goals": ["의존성"]}}
         for depth in (None, 0):
