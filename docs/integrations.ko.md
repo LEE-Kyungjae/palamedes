@@ -126,6 +126,37 @@ result = capture_to_quant(
 `export_observation`으로 내보낼 수 없습니다. 다른 형식의 정책은 호스트에서 사용 권한과
 공유 범위를 확인해야 합니다.
 
+### 두 시점의 관측값 비교
+
+[Quant 비교 모듈](../palamedes_sdk/quant_research.py)은 한 대상과 지표의 수정 이력을
+사용합니다. 투자 커널의 `InvestmentLedger`를 쓰는 호스트에서는 근거 ID로 원래의
+`(quant_outcome, collection_receipt)` 쌍을 반환하는 `resolve(evidence_id)`를
+제공합니다. 아래 날짜는 [연동 시험](../tests/integration_quant_research.py)의 예시와 같습니다.
+
+```python
+from palamedes_sdk.quant_research import (
+    compare_quant_observations, metric_samples_from_ledger, verify_quant_comparison,
+)
+
+query = dict(metric="stock", subject="COPPER", baseline_at="2026-01-01T00:00:00Z",
+             current_at="2026-01-02T00:00:00Z", cutoff="2026-01-03T00:00:00Z")
+samples = metric_samples_from_ledger(ledger, resolve, **query)
+receipts = []
+result = compare_quant_observations(samples, record=receipts.append, **query)
+verify_quant_comparison(result, samples, **query)
+```
+
+원장을 읽을 때는 조회 중 기록이 바뀌지 않았는지, 지표와 근거가 언제 등록됐는지
+확인합니다. 원장을 쓰지 않는 호스트는 `MetricSample(point.to_dict(), quant_outcome,
+collection_receipt)` 목록을 직접 전달할 수 있습니다. 두 날짜의 수정본을 모두 전달하세요.
+최신 값만 조회하면 판단 시점에 실제로 사용할 수 있었던 이전 값이 빠질 수 있습니다.
+
+기준 시각까지 공개와 수집이 모두 끝난 수정본만 선택합니다. 두 관측값의 출처와 단위,
+통화가 일치해야 합니다. `result.output`에는 두 관측값을 담고, 현재 값에서 기준값을 뺀
+차이를 원래 단위의 십진수 문자열로 표시합니다. 두 근거 ID는 `result.receipt`에 따로
+기록합니다. 비교 결과를 직접 관찰한 사실로 내보낼 수 없습니다. 전달받은 이력만
+비교하므로 원본 자료에 누락이 없는지는 확인할 수 없습니다.
+
 ## Custom cognition provider
 
 Provider 선택은 registry 기반입니다. Host는 CLI parser를 만들거나
