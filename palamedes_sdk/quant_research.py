@@ -33,21 +33,90 @@ def _capture_evidence(outcome, source):
     return outcome.checked_output("quant")
 
 
+_METRIC_RECEIPT_EVENT = "palamedes.metric.receipt"
+_POINT_FIELDS = {
+    "point_id", "metric", "subject", "value", "unit", "event_time", "known_at",
+    "collected_at", "evidence_id", "revision",
+}
+
+
+def _metric_receipt(sample):
+    point = sample["point"]
+    if not isinstance(point, dict) or set(point) != _POINT_FIELDS:
+        raise ValueError("Expected a complete MetricPoint")
+    for key in ("point_id", "metric", "subject", "evidence_id"):
+        if _text(point, key) != point[key]:
+            raise ValueError(f"Unexpected whitespace in {key}")
+    _checked_sample(sample, point["metric"], point["subject"])
+    _check_portable_sample(sample)
+    return {
+        "contract": "palamedes-quant-metric-receipt/1",
+        "point_fingerprint": fingerprint(point),
+        "collection_receipt": sample["collection_receipt"],
+        "receipt": sample["evidence"]["receipt"],
+        "receipt_id": sample["evidence"]["receipt_id"],
+    }
+
+
+def metric_ledger_records(sample: MetricSample) -> list[tuple[str, str, dict]]:
+    """Build one batch for a new, shareable observation. Only the host appends it.
+
+    The ledger owns registration time. Keep the claim and storage metadata in
+    evidence.registered and record only the two receipts and point binding here.
+    """
+    if (not isinstance(sample, MetricSample) or not isinstance(sample.evidence, Outcome)
+            or sample.recorded_at is not None):
+        raise ValueError("Expected a new metric sample without a registration time")
+    data = asdict(sample)
+    receipt = _metric_receipt(data)
+    point = data["point"]
+    return [
+        ("evidence.registered", point["evidence_id"], data["evidence"]["output"]),
+        (_METRIC_RECEIPT_EVENT, point["point_id"], receipt),
+        ("metric.observed", point["point_id"], point),
+    ]
+
+
+def _recorded_sample(point, evidence, link, recorded_at, limit):
+    if link is None or _instant(link.recorded_at) > limit:
+        raise ValueError("Missing metric receipt at the requested cutoff")
+    packet = link.payload
+    if not isinstance(packet, dict):
+        raise ValueError("Expected a metric receipt")
+    outcome = Outcome(packet.get("receipt"), evidence, packet.get("receipt_id"))
+    sample = MetricSample(point, outcome, packet.get("collection_receipt"),
+                          max(recorded_at, link.recorded_at, key=_instant))
+    data = asdict(sample)
+    if _metric_receipt(data) != packet:
+        raise ValueError("Recorded receipt differs from the metric or its sources")
+    return MetricSample(data["point"], Outcome(**data["evidence"]), data["collection_receipt"], data["recorded_at"])
+
+
 def metric_samples_from_ledger(
-    ledger, resolve: Callable[[str], tuple[Outcome, dict]], *, metric: str, subject: str,
-    baseline_at: str, current_at: str, cutoff: str,
+    ledger, resolve: Optional[Callable[[str], tuple[Outcome, dict]]] = None, *, metric: str, subject: str,
+    baseline_at: str, current_at: str, cutoff: str, use_recorded_receipts: bool = False,
 ) -> tuple[MetricSample, ...]:
     """Read matching revisions from one verified investment ledger snapshot.
 
-    The host resolves each evidence ID to its Quant outcome and collection receipt.
-    Ledger event payloads alone do not establish a Palamedes module handoff.
+    Choose the host's resolver or explicitly opt in to receipts stored with
+    every eligible point. Never switch sources if a lookup fails.
     """
+    if type(use_recorded_receipts) is not bool:
+        raise TypeError("Expected a boolean receipt selection")
+    if use_recorded_receipts:
+        if resolve is not None:
+            raise TypeError("Choose either a resolver or the recorded receipts")
+    elif not callable(resolve):
+        raise TypeError("Supply a metric resolver or set use_recorded_receipts=True")
     query = dict(metric=metric, subject=subject, baseline_at=baseline_at, current_at=current_at, cutoff=cutoff)
     baseline, current, limit = _window(query)
     dates = {baseline, current}
     metric, subject = _text(query, "metric"), _text(query, "subject")
     events = verified_events(ledger)
     registered = {event.record_id: event for event in events if event.event_type == "evidence.registered"}
+    links = ({e.record_id: e for e in events if e.event_type == _METRIC_RECEIPT_EVENT}
+             if use_recorded_receipts else {})
+    samples = []
     pending = []
     for event in events:
         if event.event_type != "metric.observed" or _instant(event.recorded_at) > limit:
@@ -76,10 +145,14 @@ def metric_samples_from_ledger(
         if not in_window and not _in_window(evidence, dates, limit):
             continue
         _match_measurement(point, evidence)
-        pending.append((deepcopy(point), registration.record_id, recorded_at, fingerprint(evidence)))
+        if use_recorded_receipts:
+            samples.append(_recorded_sample(point, evidence, links.get(event.record_id), recorded_at, limit))
+        else:
+            pending.append((deepcopy(point), registration.record_id, recorded_at, fingerprint(evidence)))
 
+    if resolve is None:
+        return tuple(samples)
     # The resolver may read private captures. Validate all eligible ledger links before its first call.
-    samples = []
     for point, evidence_id, recorded_at, expected in pending:
         outcome, source = deepcopy(resolve(evidence_id))
         if expected != fingerprint(_capture_evidence(outcome, source)):

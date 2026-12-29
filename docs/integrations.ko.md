@@ -785,12 +785,44 @@ result = capture_to_quant(
 `export_observation`으로 내보낼 수 없습니다. 다른 형식의 정책은 호스트에서 사용 권한과
 공유 범위를 확인해야 합니다.
 
+### 조회표 없이 원장에서 관측값 복원하기
+
+수집 기록과 Quant 변환 기록을 호스트의 비공개 `InvestmentLedger`에 함께 보관할 수
+있습니다. 새 근거 ID로 관측값을 처음 등록할 때 세 항목을 한 번에 추가합니다.
+원장 쓰기 권한과 동시 수정 충돌은 호스트에서 관리합니다.
+
+```python
+from palamedes_sdk.quant_research import MetricSample, metric_ledger_records, metric_samples_from_ledger
+
+sample = MetricSample(point.to_dict(), quant_outcome, collection_receipt)
+records = metric_ledger_records(sample)
+ledger.append_many(records, expected_fingerprint=expected_head)
+
+# 다른 프로세스에서 같은 원장을 열어 조회합니다.
+query = dict(metric="stock", subject="COPPER", baseline_at="2026-01-01T00:00:00Z",
+             current_at="2026-01-02T00:00:00Z", cutoff="2026-01-03T00:00:00Z")
+samples = metric_samples_from_ledger(ledger, use_recorded_receipts=True, **query)
+```
+
+등록 시각은 호스트가 정하므로 `recorded_at`은 비워 둡니다. 추가되는
+`palamedes.metric.receipt`에는 두 처리 기록과 관측값의 지문을 담습니다.
+원래의 `evidence.registered`에는 비공개 저장 경로가 들어갈 수 있어 Quant 호스트에
+보관합니다. 모듈이 인용을 허용한 관측만 등록할 수 있습니다. 이용권이 필요한 자료는
+거절합니다. 자료를 사용할 때마다 현재 권한도 확인하세요.
+
+조회 대상인 각 관측에는 기준 시각까지 등록된 처리 기록이 필요합니다.
+정정본의 기록이 빠졌거나 늦게 등록됐다면 이전 값이 있어도 비교를 중단합니다.
+세 항목 중 마지막 등록 시각이 관측값의 사용 가능 시각입니다. 다시 연 원장에서 확인하는
+범위는 원래의 처리 기록과 값입니다. 파일의 현재 상태는 수집 모듈에서 다시 확인하세요.
+정정과 중복 등록 예시는 [호스트 시험](../tests/integration_metric_receipts.py)에 있습니다.
+
 ### 두 시점의 관측값 비교
 
 [Quant 비교 모듈](../palamedes_sdk/quant_research.py)은 한 대상과 지표의 수정 이력을
-사용합니다. 투자 커널의 `InvestmentLedger`를 쓰는 호스트에서는 근거 ID로 원래의
+사용합니다. 원장과 별도로 처리 기록을 보관한다면 근거 ID로 원래의
 `(quant_outcome, collection_receipt)` 쌍을 반환하는 `resolve(evidence_id)`를
-제공합니다. 아래 날짜는 [연동 시험](../tests/integration_quant_research.py)의 예시와 같습니다.
+제공합니다. 처리 기록의 출처는 하나만 지정합니다. 조회에 실패하면 다른 출처로
+전환하지 않습니다. 아래 날짜는 [연동 시험](../tests/integration_quant_research.py)의 예시와 같습니다.
 
 ```python
 from palamedes_sdk.quant_research import (
