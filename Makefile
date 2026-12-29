@@ -25,4 +25,5 @@ schema-check:
 	$(PYTHON) palamedes.py schema --check
 
 package-check:
-	PYTHONPYCACHEPREFIX=$(PYCACHE_PREFIX) $(PYTHON) -m py_compile palamedes_sdk/__init__.py palamedes_sdk/client.py
+	PYTHONPYCACHEPREFIX=$(PYCACHE_PREFIX) $(PYTHON) -m py_compile palamedes_sdk/*.py
+	$(PYTHON) -B scripts/check_package.py $(if $(WHEEL),--wheel "$(WHEEL)")

@@ -3683,10 +3683,12 @@ def _team_payload(args: argparse.Namespace) -> Dict[str, Any]:
 def team_cognition_store(path: Path) -> Any:
     """Load the packaged team ledger, with a source-checkout fallback."""
     try:
-        from palamedes_agents.team_cognition import TeamCognitionStore
-    except ModuleNotFoundError:
+        from palamedes_sdk._team_cognition import TeamCognitionStore
+    except ModuleNotFoundError as exc:
+        if exc.name != "palamedes_sdk._team_cognition":
+            raise
         agents_src = CODE_ROOT / "scaffolds" / "palamedes_agents" / "src"
-        if str(agents_src) not in sys.path:
+        if agents_src.is_dir() and str(agents_src) not in sys.path:
             sys.path.insert(0, str(agents_src))
         from palamedes_agents.team_cognition import TeamCognitionStore
 
