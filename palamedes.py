@@ -3798,6 +3798,7 @@ def _add_planning_inputs(parser: argparse.ArgumentParser, *, preview: bool = Fal
 
 def build_parser() -> argparse.ArgumentParser:
     from palamedes_chat import provider_names
+    from palamedes_sdk.collection_cli import add_collection_commands
     from palamedes_sdk.expert_catalog import add_catalog_command
     from palamedes_sdk.quant_cli import add_quant_commands
 
@@ -3817,6 +3818,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_workspace)
 
     add_catalog_command(sub)
+    add_collection_commands(sub)
     add_quant_commands(sub)
 
     s = sub.add_parser("chat", help="Start an interactive AI-backed Palamedes session.")
