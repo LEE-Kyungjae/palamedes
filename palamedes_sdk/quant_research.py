@@ -11,6 +11,7 @@ from palamedes_observe import fingerprint
 from .evidence_modules import _instant, _text
 from .expert_domains import QUANT
 from .modules import Module, Observation, ObservationSet, Outcome, run_module, verify_receipt_chain
+from .quant_ledger import verified_events
 
 
 @dataclass(frozen=True)
@@ -33,11 +34,7 @@ def metric_samples_from_ledger(
     Ledger event payloads alone do not establish a Palamedes module handoff.
     """
     dates, limit = {_instant(baseline_at), _instant(current_at)}, _instant(cutoff)
-    events = ledger.events()
-    report = ledger.verify()
-    if (report.get("valid") is not True or report.get("events") != len(events)
-            or (events and report.get("fingerprint") != events[-1].event_hash)):
-        raise ValueError("Ledger changed during verification or failed its integrity check")
+    events = verified_events(ledger)
     registered = {event.record_id: event for event in events if event.event_type == "evidence.registered"}
     samples = []
     for event in events:

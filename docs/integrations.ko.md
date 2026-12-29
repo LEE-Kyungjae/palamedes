@@ -238,6 +238,42 @@ assert round(report["brier_score"], 2) == 0.08
 Quant는 기록된 점수와 호스트가 다시 계산한 점수를 모두 독립 계산값과 대조한 뒤 검증 결과를 남깁니다.
 원본의 출처와 시점 확인은 호스트가 담당합니다. 이 검사는 점수를 원본 관측값으로 내보내거나 주문을 실행할 수 없습니다.
 
+### 기준 시각의 예측 결과 집계하기
+
+호스트에서 투자 원장 `ledger`와 검토할 결정 ID 목록 `decision_ids`를 준비합니다.
+ID는 한 개 이상 지정하고 중복을 피합니다. 보고서는 입력 순서를 따릅니다.
+`cutoff`에는 시간대가 포함된 ISO 형식의 기준 시각을 지정합니다.
+
+```python
+from investment_intelligence.evaluation import score_scenarios
+from palamedes_sdk.modules import run_module
+from palamedes_sdk.quant_scorecard import prediction_scorecard_module, verify_prediction_scorecard
+
+module = prediction_scorecard_module(ledger, score_scenarios)
+inputs = {"decision_ids": decision_ids, "cutoff": cutoff}
+request = "Check scenario probabilities using Point-in-Time Analysis."
+receipts = []
+result = run_module(module, request, inputs, record=receipts.append)
+verify_prediction_scorecard(result, ledger, request, inputs)
+report = result.checked_output("quant")
+print(report["counts"], report["mean_brier_score"])
+```
+
+모듈은 원장의 이벤트 수와 마지막 기록을 검증하고, 채점 후 같은 범위를 다시 읽습니다.
+원장 등록 시각과 해당 측정·평가 시각이 모두 기준 시각 이내여야 합니다.
+나중에 평가를 추가해도 그 전 시점의 보고서는 그대로입니다. 요청한 결정이 없거나
+한 결정에 최종 결과가 여러 개이거나 채점 중 검토 대상이 바뀌면 결과를 발행하지 않습니다.
+
+평균에는 확정(`resolved`) 건만 포함합니다. 확정 건이 없으면 평균은 `None`입니다.
+평가 대기(`pending`), 취소(`cancelled`), 측정 불가(`unable`)는 따로 셉니다.
+구리 예측은 사전에 기록한 시나리오 확률과 가설의 확률이 일치해야 합니다.
+일반 평가와 구리 전용 사본이 같으면 한 건으로 세고, 두 기록이 다르면 검증에 실패합니다.
+
+검토를 마친 요청에는 두 호출에 같은 `prepared_prompt`를 전달합니다.
+재검증은 원장을 다시 읽고 외부 채점 함수와 모델을 호출하지 않습니다.
+열람 범위는 호스트가 정합니다. 이 검사는 기록된 결과 분류와 점수의 일관성을 확인합니다.
+실제 결과를 올바르게 분류했는지, 표본이 전체를 대표하는지는 별도로 확인해야 합니다.
+
 ### 검토할 기법 수 제한하기
 
 첫 번째 미리보기 예제에 `--expert-term-limit 1`을 추가하면 후보 세 개 중 하나를
