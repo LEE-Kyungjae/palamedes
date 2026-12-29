@@ -180,6 +180,30 @@ Both functions work offline. Compare `request_id` and `guidance_id` with the
 receipt after execution. The report omits the request text and includes actions,
 checks and sources from the selected techniques.
 
+### Combining shared and module catalogs
+
+Planning has five built-in techniques, Quant has three and collection has four.
+For instance, Planning can compare alternatives with [Decision Analysis](https://www.nasa.gov/reference/6-8-decision-analysis/).
+Quant can check training and forecast windows with [Time Series Cross-Validation](https://otexts.com/fpp3/toolbox.html#sec-tscv).
+Collection can compare file bytes with the original [fixity record](https://www.dpconline.org/handbook/technical-solutions-and-tools/fixity-and-checksums)
+and [identify duplicate deliveries](https://spark.apache.org/docs/latest/streaming/apis-on-dataframes-and-datasets.html#streaming-deduplication)
+without dropping corrections. The selected instructions describe what to check.
+The host still runs each check.
+
+Pass a trusted TSV for each catalog to `prompt-preview` or `planning-brief`.
+
+```bash
+python3 -m palamedes prompt-preview --mission mission.json \
+  --expert-domain quant --expert-domain collection \
+  --expert-catalog shared.tsv --expert-catalog research.tsv
+```
+
+Only selected domains participate. Names ignore case and spacing for collision
+checks. Across catalogs, repeated entries must agree exactly on the domain,
+term spelling, action, check and source. They may add cues. Each technique
+then occupies one candidate slot. A conflict stops the request before any model
+call. Keep each domain and term pair unique within a file. Depth 0 skips the files.
+
 ### Limiting the number of techniques
 
 Add `--expert-term-limit 1` to the first preview example to select one of the

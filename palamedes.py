@@ -3772,6 +3772,8 @@ def _add_prompt_options(parser: argparse.ArgumentParser) -> None:
                         help="At depth 2–4, add a selection call only if more techniques match than this limit.")
     parser.add_argument("--expert-domain", action="append", default=[],
                         help="Include another technique domain, such as collection or quant. Repeat for more.")
+    parser.add_argument("--expert-catalog", action="append",
+                        help="Load a trusted technique TSV. Repeat for more files.")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -3823,7 +3825,6 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--mission", help="Planning mission JSON.")
     source.add_argument("--request-file", help="UTF-8 request for a non-planning module.")
     _add_prompt_options(s)
-    s.add_argument("--expert-catalog", help="Load a custom domain or additional techniques from a trusted TSV.")
     s.add_argument("--max-calls", type=int, help="Check whether a call limit covers review and any planning steps.")
     s.set_defaults(func=cmd_prompt_preview)
 
@@ -3844,7 +3845,6 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--plan-scale", choices=("auto", "decision", "feature", "content", "service", "platform"), default="auto")
     s.add_argument("--planning-stage", choices=("direction", "concept", "approval", "delivery"), default="approval")
     _add_prompt_options(s)
-    s.add_argument("--expert-catalog", help="Read additional techniques from an expert-terminology TSV.")
     s.add_argument("--evidence", help="Local module outcome with a verified observation and parent receipts.")
     s.add_argument("--max-calls", type=int, help="Limit model calls across refinement and both planning steps.")
     s.add_argument("--review-checkpoints", help="Save validated review stages in a new private directory.")

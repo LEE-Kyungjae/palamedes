@@ -584,13 +584,14 @@ def _expert_options(args, domain):
     if depth == 0:
         return depth, (), ()
     domains = tuple(getattr(args, "expert_domain", ()))
-    catalog = ()
-    if getattr(args, "expert_catalog", None):
+    catalog = []
+    files = getattr(args, "expert_catalog", None) or ()
+    for filename in files if isinstance(files, (tuple, list)) else [files]:
         try:
-            with Path(args.expert_catalog).expanduser().open(encoding="utf-8-sig", newline="") as stream:
-                catalog = load_techniques(stream)
+            with Path(filename).expanduser().open(encoding="utf-8-sig", newline="") as stream:
+                catalog.extend(load_techniques(stream))
         except (OSError, ValueError) as exc:
-            raise ValueError(f"Invalid expert catalog: {exc}") from exc
+            raise ValueError(f"Invalid expert catalog {filename}: {exc}") from exc
     techniques = domain_techniques(domain, domains, catalog)
     if not any(item.domain == domain for item in techniques):
         raise ValueError("Unknown module domain")

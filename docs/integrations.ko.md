@@ -172,6 +172,28 @@ SDK의 `preview_module_prompt(module, request, depth=3, reserved_calls=2)`처럼
 실행 후 `request_id`와 `guidance_id`를 실행 기록과 대조하세요. 미리보기는
 요청 원문을 출력하지 않지만 선택한 용어표의 지침과 출처는 표시합니다.
 
+### 공통 용어표와 모듈 용어표 함께 쓰기
+
+기획에는 기법 5개, Quant에는 3개, 수집에는 4개가 내장돼 있습니다.
+기획은 [대안 비교](https://www.nasa.gov/reference/6-8-decision-analysis/)에 쓸 기준을 정하고,
+Quant는 [시계열 교차 검증](https://otexts.com/fpp3/toolbox.html#sec-tscv)으로 학습 구간과 예측 기간을 대조하도록 안내합니다.
+수집은 [원본 무결성](https://www.dpconline.org/handbook/technical-solutions-and-tools/fixity-and-checksums)을 확인하고
+[중복 수집](https://spark.apache.org/docs/latest/streaming/apis-on-dataframes-and-datasets.html#streaming-deduplication)을
+걸러낼 때 정정본을 보존하도록 안내합니다. 실제 검사는 호스트가 실행합니다.
+
+`prompt-preview`와 `planning-brief`에는 신뢰하는 용어표를 여러 개 지정할 수 있습니다.
+
+```bash
+python3 -m palamedes prompt-preview --mission mission.json \
+  --expert-domain quant --expert-domain collection \
+  --expert-catalog shared.tsv --expert-catalog research.tsv
+```
+
+선택한 분야에서만 항목을 합칩니다. 기법 이름은 대소문자와 연속 공백을 정규화해
+중복을 찾습니다. 두 표의 분야, 이름 표기, 적용 방법, 확인 기준, 출처가 모두 같으면
+검색어를 합치고 후보 하나로 셉니다. 내용이 다르면 모델을 호출하기 전에 오류를 냅니다.
+한 파일 안에서는 같은 분야에 같은 기법을 두 번 적을 수 없습니다. 깊이 0에서는 파일을 읽지 않습니다.
+
 ### 검토할 기법 수 제한하기
 
 첫 번째 미리보기 예제에 `--expert-term-limit 1`을 추가하면 후보 세 개 중 하나를
