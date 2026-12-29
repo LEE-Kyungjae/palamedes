@@ -69,6 +69,19 @@ make package-check
 make check
 ```
 
+`make package-check` checks the core's first-party imports against the package
+manifest in `pyproject.toml`. It follows imports inside functions too. Use
+Python 3.11+ or install `tomli` in older development environments. Pass a built
+wheel to check its Python files and their contents against the source tree.
+
+```bash
+make package-check WHEEL=dist/palamedes-0.6.0-py3-none-any.whl
+```
+
+The core ships the team ledger as `palamedes_sdk._team_cognition`. The
+`palamedes-agents` distribution can be installed separately. Exercise dynamic
+imports and host integrations with their actual commands in a clean environment.
+
 ## Contract references
 
 - [Stability levels](../STABILITY.md)

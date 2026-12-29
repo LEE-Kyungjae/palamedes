@@ -51,8 +51,11 @@ reflow thousands of lines and bury real findings in diff noise. Add rules when
 you are prepared to fix what they surface.
 
 CI also installs the wheel into a clean environment and imports every module
-named in the `py-modules` manifest. That manifest is hand-maintained, so a
-module can work in a source checkout and still be missing from an install.
+named in the `py-modules` manifest. Add new top-level runtime modules to
+`pyproject.toml`. Run `make package-check` locally to find imports missing from
+the manifest, including imports inside commands. Use Python 3.11+ or install
+`tomli` in older development environments for this check. Pass `WHEEL=path/to/file.whl`
+to compare the built Python files with their sources.
 
 ## Pull requests
 
