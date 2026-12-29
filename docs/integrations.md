@@ -121,6 +121,47 @@ uses evidence or context to add techniques. Non-goals and explicit restrictions
 can suppress a match. Pass `--mission` to `planning-verify` to recheck these
 field associations. A match can trigger extra calls at depths 2 through 4.
 
+### Running DataGround and Quant separately
+
+The same example can load the DataGround verifier in one process and the
+investment adapter in another. Both processes can access a private directory
+of synthetic records. Planning needs only the approved observation.
+
+```bash
+run="$(mktemp -d)"
+PYTHONPATH=.:../dataground/api/app/services \
+  python3 examples/verified_planning.py capture "$run/private" "$run/ref.json"
+PYTHONPATH=.:../laplaces-demon/src \
+  python3 examples/verified_planning.py quant "$run/private" "$run/ref.json" "$run/observation.json"
+PYTHONPATH=. python3 examples/verified_planning.py plan "$run/observation.json" "$run/plan"
+python3 palamedes.py planning-verify --mission "$run/plan/mission.json" \
+  --generation "$run/plan/generation.json" --receipt "$run/plan/receipt.json" \
+  --evidence "$run/observation.json" --evidence-from quant 2
+```
+
+The [reference API](../palamedes_sdk/capture_reference.py) keeps the row,
+storage URI and verification report out of `ref.json`. The file contains the
+contract `palamedes-capture-reference/1` and a fingerprint of the contract,
+collection receipt ID and row. A reference grants no access. The host must
+authorize retention before saving and authorize each lookup before returning
+data. Never use the example's directory as a store for restricted records.
+
+* `capture_for_quant` checks the link and row. The host's
+  `store(reference_id, source, row)` saves the private snapshot and returns
+  `None` or `True`. The collection receipt covers the link only. If the store
+  fails, the caller gets no reference.
+* `quant_from_reference` calls `resolve(reference_id)` to obtain a
+  `(source, row)` tuple. A missing or mismatched reference stops here, before
+  Quant runs. The result is a pair of the Quant outcome and collection receipt.
+  Pass `use`, `require_entitlement` and `stored_artifact` as in `capture_to_quant`.
+  Every use checks the cutoff and any applicable grant and stored file.
+
+A full-output consumer can set `Module.check_parent(receipt, output)` to
+compare private copies after the source policy passes. Return `None` or
+`True` to accept. Quant checks the collection root, evidence IDs, report,
+record checks and file metadata before any reader or adapter call. Consumers
+of observations cannot register this callback.
+
 ### Choosing which producer versions to accept
 
 To accept only observations from Quant 2 and 3, pass

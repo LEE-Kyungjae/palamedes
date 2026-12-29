@@ -113,6 +113,46 @@ Python에서는 `generate_planning_brief`에 `supporting_domains=("quant", "coll
 명시한 제약에 따라 기법을 뺄 수 있습니다. `planning-verify`에 `--mission`을 지정하면
 필드와 기법의 연결도 다시 확인합니다. 깊이 2~4에서는 이 선택으로 호출이 늘 수 있습니다.
 
+### DataGround와 Quant를 따로 실행하기
+
+수집 프로세스에는 DataGround 검증기, Quant 프로세스에는 투자 분석 어댑터가
+필요합니다. 아래 예제는 두 프로세스가 합성 자료를 담은 비공개 폴더에 접근할 수
+있다고 가정합니다. 기획 프로세스에는 공유를 승인한 관찰 파일만 전달합니다.
+
+```bash
+run="$(mktemp -d)"
+PYTHONPATH=.:../dataground/api/app/services \
+  python3 examples/verified_planning.py capture "$run/private" "$run/ref.json"
+PYTHONPATH=.:../laplaces-demon/src \
+  python3 examples/verified_planning.py quant "$run/private" "$run/ref.json" "$run/observation.json"
+PYTHONPATH=. python3 examples/verified_planning.py plan "$run/observation.json" "$run/plan"
+python3 palamedes.py planning-verify --mission "$run/plan/mission.json" \
+  --generation "$run/plan/generation.json" --receipt "$run/plan/receipt.json" \
+  --evidence "$run/observation.json" --evidence-from quant 2
+```
+
+[참조 API](../palamedes_sdk/capture_reference.py)는 `ref.json`에 계약 이름
+`palamedes-capture-reference/1`과 `reference_id`만 적습니다. 이 ID는 계약 이름,
+수집 기록 ID, 행 전체로 계산합니다. 원본 행, 저장 경로, 검증 보고서는 호스트에
+남습니다. 참조 ID로 접근 권한을 부여할 수 없습니다. 호스트는 보관 권한을 먼저
+확인하고 조회할 때마다 접근 권한을 검사해야 합니다. 이용이 제한된 자료를 예제
+폴더에 저장하지 마세요.
+
+* `capture_for_quant`는 수집 기록과 파일의 연결을 확인하고 행을 대조합니다.
+  호스트의 `store(reference_id, source, row)`가 저장을 마치면 `None` 또는
+  `True`를 반환합니다. 수집 모듈의 실행 기록은 연결 여부까지만 증명합니다.
+  저장에 실패하면 참조를 반환하지 않습니다.
+* `quant_from_reference`는 호스트의 `resolve(reference_id)`에서 `(source, row)`를
+  받습니다. 해당 자료가 없거나 참조와 일치하지 않으면 Quant를 실행하기 전에
+  중단합니다. 성공하면 Quant 결과와 수집 실행 기록을 함께 반환합니다.
+  `capture_to_quant`와 같은 방식으로 `use`, `require_entitlement`, `stored_artifact`를
+  넘기세요. 사용할 때마다 판단 기준 시각과 해당하는 이용권, 저장 파일을 다시 확인합니다.
+
+원본 결과를 받는 모듈은 출처 정책을 통과한 뒤 `Module.check_parent(receipt, output)`에서
+실행 기록과 결과의 복사본을 대조합니다. 통과하면 `None`이나 `True`를 반환합니다.
+Quant는 파일을 읽거나 변환하기 전에 수집이 시작점인지 확인하고 근거 ID, 연결 보고서,
+원본 행 검사 내역과 파일 정보를 대조합니다. 인용문만 받는 모듈에는 이 함수를 등록할 수 없습니다.
+
 ### 근거를 제공할 모듈 버전 지정하기
 
 기획에 Quant 2와 3의 관찰만 받으려면 `prompt-preview`, `planning-brief`, `planning-verify`에
