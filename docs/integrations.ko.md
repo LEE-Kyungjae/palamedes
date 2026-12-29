@@ -113,6 +113,29 @@ Python에서는 `generate_planning_brief`에 `supporting_domains=("quant", "coll
 명시한 제약에 따라 기법을 뺄 수 있습니다. `planning-verify`에 `--mission`을 지정하면
 필드와 기법의 연결도 다시 확인합니다. 깊이 2~4에서는 이 선택으로 호출이 늘 수 있습니다.
 
+### 근거를 제공할 모듈 버전 지정하기
+
+기획에 Quant 2와 3의 관찰만 받으려면 `planning-brief`와 `planning-verify` 양쪽에
+`--evidence-from quant 2 --evidence-from quant 3`을 지정하세요. 이 옵션을 쓰면
+근거가 한 건 이상 필요합니다. 직접 인용한 각 모듈의 분야와 버전이 허용한 쌍과
+정확히 일치해야 합니다. 그 앞의 수집 기록은 계속 검증하므로 목록에 추가할 필요가 없습니다.
+출처가 맞지 않으면 모델 호출이나 검토 재개 전에 멈춥니다.
+
+```python
+from palamedes_sdk.modules import SourcePolicy
+
+policy = SourcePolicy((("quant", "2"), ("quant", "3")))
+```
+
+Python에서는 `Module`, `generate_planning_brief`, `verify_planning_generation`에
+`source_policy=policy`를 넘깁니다. 검증할 때는 호스트가 허용 목록을 다시 지정합니다.
+이번에 목록을 대조했을 때만 기획 결과 요약에 `source_policy_checked`가 표시됩니다.
+발급자 신원과 공개 권한은 호스트가 따로 확인해야 합니다.
+
+내장 Quant 변환기는 수집 모듈 1의 결과를 받습니다. 시점 비교에서는 행을 변환한
+Quant 2와 저장 파일까지 검사한 Quant 3을 구분하고 버전에 맞는 검사 기록을 요구합니다.
+기록을 재검증할 때 저장 파일을 다시 열지는 않습니다.
+
 ### 기획 입력과 실행 가능성 다시 확인하기
 
 기획할 때 `--context-file`을 썼다면 재검증할 때도 같은 파일을 지정하세요.

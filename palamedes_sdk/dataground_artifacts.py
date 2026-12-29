@@ -120,6 +120,11 @@ def _check_json(report, selection):
             raise ValueError("Stored JSON field does not match the curated row")
 
 
+def valid_stored_checks(names) -> bool:
+    """Recognize the two ordered check lists a stored artifact reader can record."""
+    return names == [_BYTES] or names == [_BYTES, _FIELDS]
+
+
 @dataclass(frozen=True)
 class StoredArtifactCheck:
     """Bind DataGround's budgeted reader and optionally its registered field selector."""

@@ -8,7 +8,7 @@ from typing import Callable, Iterable, Optional
 
 from palamedes_observe import fingerprint
 
-from .evidence_modules import _instant, _text
+from .evidence_modules import _instant, _text, verify_capture_versions
 from .expert_domains import QUANT
 from .modules import Module, Observation, ObservationSet, Outcome, run_module, verify_receipt_chain
 from .quant_ledger import verified_events
@@ -22,6 +22,14 @@ class MetricSample:
     evidence: Outcome
     collection_receipt: dict
     recorded_at: Optional[str] = None
+
+
+def _capture_evidence(outcome, source):
+    if not isinstance(outcome, Outcome):
+        raise ValueError("Expected a verified Quant outcome")
+    verify_receipt_chain([source, outcome.receipt], outcome.receipt_id)
+    verify_capture_versions(source, outcome.receipt)
+    return outcome.checked_output("quant")
 
 
 def metric_samples_from_ledger(
@@ -55,7 +63,7 @@ def metric_samples_from_ledger(
         if _instant(recorded_at) > limit:
             continue
         outcome, source = resolve(evidence_id)
-        if fingerprint(registration.payload) != fingerprint(outcome.checked_output("quant")):
+        if fingerprint(registration.payload) != fingerprint(_capture_evidence(outcome, source)):
             raise ValueError("Registered evidence differs from the Quant outcome")
         samples.append(MetricSample(dict(point), outcome, source, recorded_at))
     return tuple(samples)
@@ -67,8 +75,7 @@ def _checked_sample(sample, metric, subject):
         raise ValueError("Expected a metric point and its Quant outcome")
     saved = sample["evidence"]
     outcome = Outcome(saved.get("receipt"), saved.get("output"), saved.get("receipt_id"))
-    verify_receipt_chain([source, outcome.receipt], outcome.receipt_id)
-    evidence = outcome.checked_output("quant")
+    evidence = _capture_evidence(outcome, source)
     if ("observation_id" not in outcome.receipt
             or _text(evidence, "license_policy").split(":", 1)[0].strip().casefold() == "entitlement"):
         raise PermissionError("Local-only evidence cannot be included in a shareable comparison")
