@@ -134,6 +134,39 @@ out-of-scope grant stops conversion. Results produced with this checker stay
 local and cannot be exported with `export_observation`. For other policy formats
 the host remains responsible for checking use and disclosure.
 
+### Comparing two observations
+
+The [Quant comparison module](../palamedes_sdk/quant_research.py) accepts the
+investment host's complete revision history for one metric and subject. In a host
+with an `InvestmentLedger`, supply a `resolve(evidence_id)` function that returns
+the original pair `(quant_outcome, collection_receipt)`. The dates below match
+the [synthetic integration test](../tests/integration_quant_research.py).
+
+```python
+from palamedes_sdk.quant_research import (
+    compare_quant_observations, metric_samples_from_ledger, verify_quant_comparison,
+)
+
+query = dict(metric="stock", subject="COPPER", baseline_at="2026-01-01T00:00:00Z",
+             current_at="2026-01-02T00:00:00Z", cutoff="2026-01-03T00:00:00Z")
+samples = metric_samples_from_ledger(ledger, resolve, **query)
+receipts = []
+result = compare_quant_observations(samples, record=receipts.append, **query)
+verify_quant_comparison(result, samples, **query)
+```
+
+The ledger reader checks the snapshot and both registration times. For a host
+without a ledger, pass a sequence of `MetricSample(point.to_dict(), quant_outcome,
+collection_receipt)` directly. Supply every revision for both dates. A latest-only
+query can hide the earlier value that was actually available.
+
+Each selected revision must have been published and collected by the cutoff.
+The two measurements must share a source, unit and currency. `result.output`
+contains both observations and the signed difference (current minus baseline)
+as a decimal string in the source unit. `result.receipt` records the two evidence
+IDs separately. The comparison cannot be exported as a direct observation.
+It describes the supplied history and cannot establish that the source is complete.
+
 ## Custom cognition providers
 
 Provider selection is registry-based. A host can add a provider without
