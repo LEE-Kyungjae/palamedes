@@ -236,6 +236,27 @@ compares the entire result. Check `assessment_rechecked` to see whether the host
 ran it again. The default CLI reads the recorded decision. Verify the identity
 of external producers and the trustworthiness of their sources separately.
 
+### Reviewing an existing workspace plan
+
+Run `python3 -m palamedes prompt-preview --plan-file .palamedes/plan.json` to
+read a current plan with a non-empty goal. The path is relative to the command's
+working directory. The command leaves the workspace untouched, skips migration
+and includes an `input_id` automatically. Use the same `--plan-file` with
+`planning-brief --expect-preview` and `planning-verify`.
+
+The adapter sends only populated planning fields to the model during generation.
+Review their contents before sharing them. They are `goal`, `success_metric`,
+`selected_option`, `constraints`, `non_goals`, `definition_of_done`, `deadline`,
+`planning_horizon`, `review_cadence` and `phase_plan`. Supply verified observations
+separately with `--evidence`. The local fingerprint covers the entire plan except
+`updated_at`. If even a private note changes, preview again and start a fresh review.
+Python hosts can use `planning_mission_from_plan(plan)` from `palamedes_sdk.plan_mission`.
+
+Use `--mission` for a selected mission or a planner handoff containing required
+exclusions absent from the plan. It can send the entire supplied object to the
+model. Keep workspace snapshots out of that option. A plan alone establishes
+neither approval nor permission to execute.
+
 ### Previewing techniques and call limits
 
 Use `prompt-preview` to inspect a fresh request before contacting a provider.

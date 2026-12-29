@@ -4,7 +4,9 @@ Use a trusted checkout or installed Palamedes package. The examples use a privat
 
 ## Inspect the request offline
 
-Use the selected mission JSON for Planning. A plain module request is UTF-8 text. Choose the appropriate command.
+For a workspace plan, use `python3 -m palamedes prompt-preview --plan-file .palamedes/plan.json`. Use the same flag and file for generation and verification. The preview binds the whole revision except `updated_at`. Rebuild it after edits. The model can receive the goal, success metric, selected option, constraints, non-goals, completion criteria, deadline, planning horizon, review cadence and phases. Check these fields before sharing. Supply observations separately.
+
+Use `--mission` for the selected mission or planner handoff, especially when exclusions appear only there. Check the entire object for sharing permissions. Never substitute a workspace file if `--plan-file` is unavailable. A plain module request is UTF-8 text. Choose the appropriate command.
 
 ```sh
 python3 -m palamedes prompt-preview --mission mission.json --bind-inputs
