@@ -20,6 +20,30 @@ def day(n):
 
 
 class QuantComparisonCases:
+    def test_late_ledger_registration_cannot_change_a_prior_claim_or_receipt(self):
+        at = "2026-01-03T00:00:00.000000001Z"
+        sample = self.sample(1, 125, known=2, collected=2, revision="corrected")
+        correction = MetricSample(sample.point, sample.evidence, sample.collection_receipt, at)
+        original = self.compare(self.base, self.latest)
+        series = [self.base, self.latest, correction]
+        self.assertEqual(self.compare(*series), original)
+        pair = comparison_observations(original, series, **self.query)
+        self.assertEqual(pair.checked_observations()[0], self.base.evidence.checked_observation())
+        later = dict(self.query, cutoff="2026-01-02T19:00:00.0000000010-05:00")
+        report = self.compare(*series, **later)
+        self.assertEqual(report.output["difference"], "-15")
+        pair = comparison_observations(report, series, **later)
+        self.assertEqual(pair.checked_observations()[0], correction.evidence.checked_observation())
+        with self.assertRaises(ValueError):
+            verify_quant_comparison(report, series, **self.query)
+
+    def test_metric_timestamps_must_match_evidence_at_full_precision(self):
+        for field in ("event_time", "known_at", "collected_at"):
+            altered = deepcopy(self.latest)
+            altered.point[field] = "2026-01-02T00:00:00.000000001Z"
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.compare(self.base, altered)
+
     def test_future_revisions_and_other_dates_cannot_change_historical_receipts(self):
         original = self.compare(self.base, self.latest)
         later = self.compare(self.base, self.sample(3, 90), self.latest, self.late, self.sample(10, 101))

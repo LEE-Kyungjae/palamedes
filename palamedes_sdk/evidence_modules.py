@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime
+import re
 
 from .expert_domains import COLLECTION, QUANT
 from .modules import Module, run_module
@@ -24,11 +25,37 @@ def _identifier(obj, name, *aliases):
     return next(iter(values), None)
 
 
-def _instant(value):
-    instant = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
-    if instant.tzinfo is None:
-        raise ValueError("A timezone is required")
-    return instant
+_STAMP = re.compile(
+    r"(\d{4}-\d{2}-\d{2}|\d{8})[Tt ]"
+    r"(\d{2}:\d{2}(?::\d{2})?|\d{4}(?:\d{2})?)"
+    r"(?:[.,](\d+))?(Z|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)",
+    re.ASCII,
+)
+
+
+def _instant(value: str) -> tuple[datetime, str]:
+    """Order instants exactly. Keep the host's original timestamp in the evidence."""
+    match = _STAMP.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        raise ValueError("Expected an ISO timestamp with a timezone")
+    day, clock, fraction, zone = match.groups()
+    # Normalize compact forms for Python versions before 3.11.
+    if len(day) == 8:
+        day = f"{day[:4]}-{day[4:6]}-{day[6:]}"
+    if ":" not in clock:
+        clock = ":".join(clock[i:i + 2] for i in range(0, len(clock), 2))
+    if fraction and len(clock) != 8:
+        raise ValueError("A fractional timestamp requires whole seconds")
+    if zone == "Z":
+        zone = "+00:00"
+    elif len(zone) == 3:
+        zone += ":00"
+    elif len(zone) == 5:
+        zone = zone[:3] + ":" + zone[3:]
+    whole = datetime.fromisoformat(f"{day}T{clock}{zone}")
+    # After removing trailing zeros, lexicographic order of the digits is
+    # the exact fractional order, including digits beyond microseconds.
+    return whole, (fraction or "").rstrip("0")
 
 
 def _check_source(obj, capture, *, require_capture_id):

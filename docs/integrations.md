@@ -168,6 +168,12 @@ as a decimal string in the source unit. `result.receipt` records the two evidenc
 IDs separately. The comparison cannot be exported as a direct observation.
 It describes the supplied history and cannot establish that the source is complete.
 
+Supply timestamps with a time zone, such as `2026-01-03T09:00:00+09:00`.
+At that cutoff, a revision received at `2026-01-03T00:00:00Z` is eligible.
+One received at `2026-01-03T00:00:00.000000001Z` is still in the future.
+Palamedes compares all supplied fractional digits. It cannot recover digits
+that the host rounded or dropped before recording the timestamp.
+
 ### Citing several sources in a plan
 
 `comparison_observations` replays the comparison with the same cutoff and history.
