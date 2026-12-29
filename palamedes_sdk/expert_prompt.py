@@ -10,7 +10,9 @@ from typing import Callable, Iterable, Optional, TextIO
 
 from palamedes_observe import fingerprint
 
-from .term_matching import _normalized, _word_pattern, select_techniques
+from .term_matching import (
+    DEFAULT_CANDIDATE_LIMIT, _normalized, _word_pattern, select_techniques, validate_candidate_limit,
+)
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,10 @@ class SelectionContext:
     field_matches: tuple[tuple[Technique, tuple[str, ...]], ...] = ()
     non_goals: tuple[str, ...] = ()
     constraints: tuple[str, ...] = ()
+    candidate_limit: int = DEFAULT_CANDIDATE_LIMIT
+
+    def __post_init__(self):
+        validate_candidate_limit(self.candidate_limit)
 
 
 def load_techniques(stream: TextIO) -> tuple[Technique, ...]:
@@ -130,6 +136,7 @@ def expert_prompt(request: str, domain: str, techniques: Iterable[Technique], *,
     allowed = {domain, *supporting_domains}
     selected = select_techniques(
         request, (item for item in techniques if item.domain in allowed),
+        candidate_limit=selection.candidate_limit,
         field_match=lambda item: _definition(item) in fields,
         non_goals=selection.non_goals, constraints=selection.constraints,
     )
@@ -138,6 +145,8 @@ def expert_prompt(request: str, domain: str, techniques: Iterable[Technique], *,
     return {
         "version": "expert-prompt/1",
         "domain": domain,
+        **({"candidate_limit": selection.candidate_limit}
+           if selection.candidate_limit != DEFAULT_CANDIDATE_LIMIT else {}),
         "techniques": [_advice(item, fields) for item in selected],
         "instruction": (
             "Apply relevant actions to the requested target and specify observable checks. "

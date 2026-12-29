@@ -12,6 +12,7 @@ from palamedes_observe import fingerprint
 from .expert_prompt import (
     SelectionContext, applied_guidance, expert_prompt, refine_prompt, review_shortlist_required, verify_refinement,
 )
+from .term_matching import DEFAULT_CANDIDATE_LIMIT
 
 
 _CHECKPOINT = "palamedes-review-checkpoint/1"
@@ -208,6 +209,8 @@ def preview_module_prompt(
     stages, repair = _review_stages(guidance, review_depth, term_limit, diagnostic)
     preview = {
         "contract": "palamedes-prompt-preview/1", "domain": module.domain, "depth": depth,
+        **({"candidate_limit": selection.candidate_limit}
+           if selection.candidate_limit != DEFAULT_CANDIDATE_LIMIT else {}),
         **({"diagnostic": True} if diagnostic else {}),
         **({"term_limit": term_limit} if term_limit is not None else {}),
         "request_id": fingerprint(request), "guidance_id": fingerprint(guidance), "guidance": guidance,
@@ -256,7 +259,7 @@ def verify_module_prompt(
     if (not guidance or not isinstance(packet, dict)
             or set(packet) != {"contract", "domain", "version", "guidance", "prompt", "stages", "review"}
             or packet["contract"] != _PACKET or any(packet[k] != v for k, v in scope.items())
-            or packet["guidance"] != guidance):
+            or fingerprint(packet["guidance"]) != fingerprint(guidance)):
         raise ValueError("Reviewed prompt does not match this module and request")
     verify_refinement(guidance, packet["stages"], packet["review"], packet["prompt"], request=request)
     if outcome is not None:
