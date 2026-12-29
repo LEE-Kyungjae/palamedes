@@ -28,6 +28,7 @@ from palamedes_sdk.modules import (
 )
 from palamedes_sdk.local_files import read_json_object, write_new_json
 from palamedes_sdk.plan_mission import planning_mission_from_plan
+from palamedes_sdk.recording import Recorder, require_recorder
 from palamedes_chat import _provider_json, provider_from_config
 from palamedes_evidence_bundle import LANE_CAPS, MAX_TEXT_CHARS, MAX_TOTAL_BYTES
 from palamedes_mission import validate_scale_adaptive_planning_brief
@@ -319,13 +320,13 @@ def generate_planning_brief(
     expert_term_limit: Optional[int] = None,
     expert_diagnostic: bool = False,
     expert_full: bool = False,
-    review_checkpoint: Optional[Callable[[dict], None]] = None,
+    review_checkpoint: Optional[Recorder] = None,
     resume_review: Optional[dict] = None,
     assess: Optional[Callable[[dict, str], dict]] = None,
     techniques: Optional[tuple[Technique, ...]] = None,
     supporting_domains: tuple[str, ...] = (),
     max_calls: Optional[int] = None,
-    record: Optional[Callable[[dict], None]] = None,
+    record: Optional[Recorder] = None,
     evidence: Optional[Union[Outcome, Observation, ObservationSet]] = None,
     source_policy: Optional[SourcePolicy] = None,
     expected_context_binding: Optional[str] = None,
@@ -392,13 +393,13 @@ def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, con
     if state is not None or review_checkpoint is not None:
         if not expert_depth or not guidance:
             raise ValueError("Review checkpoints require a positive review depth and matching guidance")
-        if review_checkpoint is not None and not callable(review_checkpoint):
-            raise TypeError("Expected a planning checkpoint recorder")
+        if review_checkpoint is not None:
+            require_recorder(review_checkpoint, "planning checkpoint")
         scope = _review_scope(provider, mission_record, plan_scale, planning_stage, context, upstream, context_binding)
 
     def save_review(progress):
         data = {"contract": "palamedes-planning-review/1", "state": progress, "usage": deepcopy(usage)}
-        review_checkpoint(dict(data, checkpoint_id=_fingerprint(data)))
+        return review_checkpoint(dict(data, checkpoint_id=_fingerprint(data)))
 
     def invoke(stage, inputs):
         output = _provider_json(

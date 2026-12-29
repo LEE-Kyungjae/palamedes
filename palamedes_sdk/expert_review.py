@@ -12,6 +12,7 @@ from palamedes_observe import fingerprint
 from .expert_prompt import (
     SelectionContext, applied_guidance, expert_prompt, refine_prompt, review_shortlist_required, verify_refinement,
 )
+from .recording import Recorder, confirm_recorded, require_recorder
 from .term_matching import DEFAULT_CANDIDATE_LIMIT
 
 
@@ -77,7 +78,7 @@ def run_prompt_review(
     request: str, guidance: dict, invoke: Callable[[str, dict], dict], *,
     depth: int, max_calls: Optional[int] = None, reserved_calls: int = 0, term_limit: Optional[int] = None,
     diagnostic: bool = False, full: bool = False,
-    checkpoint: Optional[Callable[[dict], None]] = None, resume: Optional[dict] = None,
+    checkpoint: Optional[Recorder] = None, resume: Optional[dict] = None,
     scope: Optional[dict] = None,
 ) -> dict:
     """Reuse a valid prefix. The host owns the provider and private checkpoint storage.
@@ -89,8 +90,8 @@ def run_prompt_review(
                                 term_limit=term_limit, diagnostic=diagnostic, full=full)
     if max_calls is not None and (type(max_calls) is not int or max_calls < budget.minimum):
         raise ValueError(f"Model call budget requires at least {budget.minimum} calls for this request")
-    if checkpoint is not None and not callable(checkpoint):
-        raise TypeError("Expected a checkpoint recorder")
+    if checkpoint is not None:
+        require_recorder(checkpoint, "checkpoint")
     parameters = {"request": request, "guidance": guidance, "depth": depth, "scope": scope}
     if term_limit is not None:
         parameters["term_limit"] = term_limit
@@ -126,7 +127,8 @@ def run_prompt_review(
         # A valid negative verdict is complete. Malformed provider replies are retried.
         if checkpoint is not None and index > completed:
             state = {"contract": _CHECKPOINT, "binding_id": binding, "steps": deepcopy(steps)}
-            checkpoint(dict(state, checkpoint_id=fingerprint(state)))
+            response = checkpoint(dict(state, checkpoint_id=fingerprint(state)))
+            confirm_recorded(response, "Checkpoint recorder")
 
     result = refine_prompt(request, guidance, stage_call, depth=depth, term_limit=term_limit,
                            diagnostic=diagnostic, full=full, on_validated=save_validated)
@@ -242,7 +244,7 @@ def preview_module_prompt(
 def prepare_module_prompt(
     module, request: str, invoke: Callable[[str, dict], dict], *, depth: int,
     max_calls: Optional[int] = None, selection: SelectionContext = SelectionContext(),
-    checkpoint: Optional[Callable[[dict], None]] = None, resume: Optional[dict] = None,
+    checkpoint: Optional[Recorder] = None, resume: Optional[dict] = None,
     term_limit: Optional[int] = None, diagnostic: bool = False, full: bool = False,
 ) -> Optional[dict]:
     """Review a host-approved request separately from capture, conversion or other execution."""

@@ -13,6 +13,7 @@ from .evidence_modules import _instant, _text, verify_capture_versions
 from .expert_domains import QUANT
 from .modules import Module, Observation, ObservationSet, Outcome, run_module, verify_receipt_chain
 from .quant_ledger import verified_events
+from .recording import Recorder, require_recorder
 
 
 @dataclass(frozen=True)
@@ -337,9 +338,10 @@ def _verify(inputs, output):
 
 def compare_quant_observations(
     samples: Iterable[MetricSample], *, metric: str, subject: str, baseline_at: str,
-    current_at: str, cutoff: str, record: Callable[[dict], None],
+    current_at: str, cutoff: str, record: Recorder,
 ) -> Outcome:
     """Use complete revision histories. A prefiltered latest-only series may omit the baseline."""
+    require_recorder(record)
     inputs = _comparison_inputs(samples, metric=metric, subject=subject, baseline_at=baseline_at,
                                 current_at=current_at, cutoff=cutoff)
     return _run_comparison(inputs, record)
