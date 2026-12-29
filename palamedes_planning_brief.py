@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Union
 
 from palamedes_sdk.expert_review import preview_module_prompt, run_prompt_review
+from palamedes_sdk.planning_checks import planning_status, record_planning_checks, verify_planning_checks
 from palamedes_sdk.expert_domains import (
     domain_techniques, planning_field_advice, planning_selection, planning_techniques,
 )
@@ -233,6 +234,7 @@ def generate_planning_brief(
     expert_depth: Optional[int] = None,
     review_checkpoint: Optional[Callable[[dict], None]] = None,
     resume_review: Optional[dict] = None,
+    assess: Optional[Callable[[dict, str], dict]] = None,
     techniques: Optional[tuple[Technique, ...]] = None,
     supporting_domains: tuple[str, ...] = (),
     max_calls: Optional[int] = None,
@@ -241,8 +243,13 @@ def generate_planning_brief(
 ) -> Dict[str, Any]:
     """Keep the planning wire format while allowing hosts to record module outcomes."""
     def execute(inputs, guidance):
-        return _generate_brief(provider=provider, guidance=guidance, review_checkpoint=review_checkpoint,
-                               resume_review=resume_review, **inputs)
+        if not isinstance(inputs["context"], str):
+            raise ValueError("Expected planning context text")
+        if assess is not None and not callable(assess):
+            raise TypeError("Expected a planning assessment callback")
+        result = _generate_brief(provider=provider, guidance=guidance, review_checkpoint=review_checkpoint,
+                                 resume_review=resume_review, **inputs)
+        return record_planning_checks(result, inputs, assess)
 
     def verify(inputs, result):
         brief = result["planning_brief"]
@@ -445,7 +452,8 @@ def _verify_guidance(generation, receipt, mission_record):
             raise ValueError("Planning review resume mismatch")
 
 
-def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), mission_record=None):
+def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), mission_record=None,
+                               context=None, assess=None):
     """Recheck a saved local result and its receipt chain without contacting a provider."""
     if not isinstance(parents, (list, tuple)):
         raise ValueError("Expected a list of parent receipts")
@@ -492,6 +500,7 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
     _verify_guidance(generation, receipt, mission_record)
     return {
         "valid": True, "receipt_id": receipt_id, "mission_checked": mission_record is not None,
+        **verify_planning_checks(generation, receipt, mission_record, context, assess),
         "domains": [entry["domain"] for entry in chain],
         **({"review_resume": generation["review_resume"]} if "review_resume" in generation else {}),
         "planning_brief_id": generation["planning_brief"]["planning_brief_id"],
@@ -595,9 +604,16 @@ def cmd_prompt_preview(args: Any) -> None:
 
 def cmd_planning_verify(args: Any) -> None:
     summary = _read_object(args.receipt)
+    context = None
+    if getattr(args, "context_file", None):
+        try:
+            context = Path(args.context_file).expanduser().read_text(encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"Cannot read planning context: {exc}") from exc
     report = verify_planning_generation(
         _read_object(args.generation), summary.get("receipt"), summary.get("receipt_id"),
         parents=summary.get("parents", ()), mission_record=_read_object(args.mission) if args.mission else None,
+        context=context,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
 
@@ -655,6 +671,7 @@ def cmd_planning_brief(args: Any) -> None:
         "plan_scale": result["planning_brief"]["plan_scale"],
         "planning_stage": result["planning_brief"]["planning_stage"],
         "call_count": result["call_count"],
+        **planning_status(result),
         **({"review_resume": result["review_resume"]} if "review_resume" in result else {}),
         "valid": result["final_validation"]["valid"],
     }, ensure_ascii=False, indent=2, sort_keys=True))

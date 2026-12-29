@@ -104,6 +104,40 @@ Python에서는 `generate_planning_brief`에 `supporting_domains=("quant", "coll
 명시한 제약에 따라 기법을 뺄 수 있습니다. `planning-verify`에 `--mission`을 지정하면
 필드와 기법의 연결도 다시 확인합니다. 깊이 2~4에서는 이 선택으로 호출이 늘 수 있습니다.
 
+### 기획 입력과 실행 가능성 다시 확인하기
+
+기획할 때 `--context-file`을 썼다면 재검증할 때도 같은 파일을 지정하세요.
+
+```bash
+python3 -m palamedes planning-verify --mission mission.json \
+  --generation generation.json --receipt receipt.json --context-file context.txt
+```
+
+`valid`와 `structurally_valid`는 문서 구조와 저장 기록을 검사한 결과입니다.
+새 기획 기록의 `planning_inputs`에는 맥락 원문 대신 지문과 기획 단계, 규모,
+검토 깊이, 호출 한도가 들어갑니다. `inputs_checked`는 원래 미션, 맥락, 기획
+설정과 전달된 관찰로 입력 지문을 재현했을 때만 참입니다. 맥락이 비어 있었다면
+미션만으로 재현할 수 있습니다. 이전 형식의 기록은 입력을 확인할 수 없으므로
+이 값이 거짓입니다.
+
+호스트가 실행 가능성을 따로 판정했다면 `actionable`, `decision`,
+`reason_codes`, `overall_valid`도 확인하세요. 문서가 형식에 맞아도 호스트가
+거절하면 `decision`은 `reject`, `overall_valid`는 거짓입니다. 판정이 없으면
+이 네 필드가 생기지 않습니다. 어떤 경우에도 실행 권한은 발급하지 않습니다.
+
+Python 호스트는 `generate_planning_brief`와 `verify_planning_generation`에
+같은 로컬 함수 `assess(brief, context)`를 전달할 수 있습니다. 함수는 검증된
+최종 기획안의 사본과 원래 맥락을 받습니다. 승인 시에는
+`{"actionable": true, "decision": "accept", "reason_codes": []}`를 반환합니다.
+거절 시에는 `actionable`을 거짓으로 두고 `decision`에 `reject`,
+`reason_codes`에 한 개 이상의 사유 코드를 담습니다. 결과는
+`reality_validation`에 저장되므로 공유 가능한 정보만 반환하세요.
+
+재검증에 원래 입력과 같은 함수를 제공하면 저장된 판정 전체를 다시 계산해
+비교합니다. `assessment_rechecked`가 거짓이면 검사 함수를 다시 실행하지
+않은 것입니다. 기본 CLI는 저장된 기록을 읽습니다. 외부에서 받은 기록은
+발급자와 자료의 신뢰성을 별도로 확인해야 합니다.
+
 ### 실행 전에 기법과 호출 수 확인하기
 
 `prompt-preview`는 새 요청에 쓸 기법, 적용 방법, 확인 기준과 호출 한도를

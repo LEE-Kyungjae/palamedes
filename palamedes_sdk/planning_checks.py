@@ -1,0 +1,123 @@
+"""Bind a planning result to its inputs and keep host decisions separate from structural checks."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+import re
+
+from palamedes_observe import fingerprint
+
+
+_CONTRACT = "palamedes-planning-inputs/1"
+_OPTIONS = ("plan_scale", "planning_stage", "expert_depth", "max_calls")
+
+
+def _decision(result):
+    """Validate the host's recorded verdict. No verdict is inferred from a valid structure."""
+    if "reality_validation" not in result and "overall_valid" not in result:
+        return {}
+    report = result.get("reality_validation")
+    if not isinstance(report, dict):
+        raise ValueError("Missing host planning assessment")
+    actionable = report.get("actionable")
+    reasons = report.get("reason_codes")
+    if (type(actionable) is not bool or report.get("structurally_valid", True) is not True
+            or report.get("execution_authority_issued", False) is not False
+            or report.get("decision") != ("accept" if actionable else "reject")
+            or not isinstance(reasons, list) or not all(isinstance(code, str) and code.strip() for code in reasons)
+            or bool(reasons) == actionable or result.get("overall_valid") is not actionable):
+        raise ValueError("Inconsistent host planning assessment")
+    return {"actionable": actionable, "decision": report["decision"],
+            "reason_codes": list(reasons), "overall_valid": result["overall_valid"]}
+
+
+def planning_status(result: dict) -> dict:
+    """Report structural validity independently of any recorded host decision."""
+    return {"structurally_valid": result["final_validation"]["valid"], **_decision(result)}
+
+
+def record_planning_checks(result: dict, inputs: dict, assess=None) -> dict:
+    """Call an optional trusted local assessor on a copy, after structural validation."""
+    if result["final_validation"]["valid"] is not True:
+        raise ValueError("Assessments require a structurally valid planning brief")
+    context = inputs["context"]
+    if assess is not None:
+        _decision(result)
+        assessment = deepcopy(assess(deepcopy(result["planning_brief"]), context))
+        if not isinstance(assessment, dict):
+            raise ValueError("Expected a host planning assessment")
+        if "reality_validation" in result and fingerprint(result["reality_validation"]) != fingerprint(assessment):
+            raise ValueError("Conflicting host planning assessments")
+        result = dict(result, reality_validation=assessment, overall_valid=assessment.get("actionable"))
+    _decision(result)
+    return dict(result, planning_inputs={
+        "contract": _CONTRACT, **{key: inputs[key] for key in _OPTIONS},
+        "input_id": fingerprint(inputs), "context_id": fingerprint(context),
+        "assessment_id": fingerprint(result.get("reality_validation")),
+    })
+
+
+def _check_options(saved, result):
+    stage, scale = saved["planning_stage"], saved["plan_scale"]
+    depth, limit = saved["expert_depth"], saved["max_calls"]
+    for brief in (result["draft"], result["planning_brief"]):
+        if stage != brief["planning_stage"] or (scale != "auto" and scale != brief["plan_scale"]):
+            raise ValueError("Planning scale or stage differs from the input")
+    if limit is not None and (type(limit) is not int or limit < result["call_count"]):
+        raise ValueError("Planning call count exceeds the recorded limit")
+    guidance, stages = result.get("expert_prompt"), result.get("expert_stages")
+    if (depth is not None and (type(depth) is not int or depth not in (0, 2, 3, 4))
+            or (depth == 0 and guidance) or bool(stages) != bool(depth and guidance)):
+        raise ValueError("Invalid recorded planning depth")
+    if stages and depth != (4 if "D4" in stages else 3 if "D3" in stages else 2):
+        raise ValueError("Planning depth differs from the review")
+
+
+def _check_inputs(result, receipt, mission, context):
+    if context is not None and not isinstance(context, str):
+        raise ValueError("Expected planning context text")
+    if "planning_inputs" not in result:
+        if context is not None:
+            raise ValueError("Legacy planning result has no context fingerprint")
+        return False, None
+    saved = result["planning_inputs"]
+    if (not isinstance(saved, dict) or saved.keys() != {*_OPTIONS, "contract", "input_id", "context_id", "assessment_id"}
+            or saved["contract"] != _CONTRACT or saved["input_id"] != receipt["input_id"]
+            or saved["assessment_id"] != fingerprint(result.get("reality_validation"))
+            or not all(isinstance(saved[k], str) and re.fullmatch("[0-9a-f]{64}", saved[k])
+                       for k in ("input_id", "context_id"))):
+        raise ValueError("Planning inputs or assessment differ from the saved record")
+    _check_options(saved, result)
+    if context is None:
+        if saved["context_id"] != fingerprint(""):
+            return False, None
+        context = ""
+    if fingerprint(context) != saved["context_id"]:
+        raise ValueError("Planning context mismatch")
+    if mission is None:
+        return False, context
+    inputs = dict(mission_record=mission, context=context, **{key: saved[key] for key in _OPTIONS})
+    for key in ("source_observation", "source_observations"):
+        if key in result:
+            inputs["upstream"] = result[key]
+    if fingerprint(inputs) != receipt["input_id"]:
+        raise ValueError("Planning input fingerprint mismatch")
+    return True, context
+
+
+def verify_planning_checks(result, receipt, mission, context, assess) -> dict:
+    """Run only after receipt, structural reports and source observations have been verified."""
+    status = planning_status(result)
+    checked, original = _check_inputs(result, receipt, mission, context)
+    if assess is not None:
+        if not callable(assess):
+            raise TypeError("Expected a planning assessment callback")
+        if "decision" not in status or not checked:
+            raise ValueError("Reassessment requires a recorded decision and the original planning inputs")
+        replay = assess(deepcopy(result["planning_brief"]), original)
+        if fingerprint(replay) != fingerprint(result["reality_validation"]):
+            raise ValueError("Host planning assessment mismatch")
+    return {
+        "inputs_checked": checked, "context_checked": original is not None,
+        "assessment_rechecked": assess is not None, **status,
+    }

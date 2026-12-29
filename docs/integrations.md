@@ -111,6 +111,40 @@ uses evidence or context to add techniques. Non-goals and explicit restrictions
 can suppress a match. Pass `--mission` to `planning-verify` to recheck these
 field associations. A match can trigger extra calls at depths 2 through 4.
 
+### Replaying planning inputs and host decisions
+
+If planning used a context file, supply the same file during verification.
+
+```bash
+python3 -m palamedes planning-verify --mission mission.json \
+  --generation generation.json --receipt receipt.json --context-file context.txt
+```
+
+`valid` and `structurally_valid` concern the structure and consistency of the
+stored result. New generations include `planning_inputs` with the context
+fingerprint, stage, scale, review depth and call limit. `inputs_checked` is true
+only when the verifier reconstructs the input fingerprint from the original
+mission, context, settings and observations. An empty context needs no file.
+Older generations without this record return `inputs_checked: false`.
+
+A host decision adds `actionable`, `decision`, `reason_codes` and `overall_valid`.
+A structurally valid plan can still have `decision: reject` and
+`overall_valid: false`. The four fields are absent if the host did not assess
+actionability. No result grants authority to execute.
+
+Python hosts can pass the same trusted local function as `assess` to both
+`generate_planning_brief` and `verify_planning_generation`. It receives a copy
+of the validated final brief and the original context. An acceptance returns
+`{"actionable": true, "decision": "accept", "reason_codes": []}`.
+A rejection sets `actionable` to false and `decision` to `reject`, with at least
+one reason code. Return only shareable details. The generation retains the
+entire assessment in `reality_validation`.
+
+Verification with the original inputs and callback reruns the assessment and
+compares the entire result. Check `assessment_rechecked` to see whether the host
+ran it again. The default CLI reads the recorded decision. Verify the identity
+of external producers and the trustworthiness of their sources separately.
+
 ### Previewing techniques and call limits
 
 Use `prompt-preview` to inspect a fresh request before contacting a provider.
