@@ -67,12 +67,12 @@ def _verified(receipt):
     return (isinstance(receipt, dict) and receipt.get("contract") == CONTRACT
             and receipt.get("status") == "verified"
             and receipt.get("execution_authority_issued") is False
-            and ("input_checks" not in receipt or (
-                isinstance(receipt["input_checks"], list) and _check_names(receipt["input_checks"])))
             and "parent_id" in receipt
             and (receipt["parent_id"] is None or _ids((receipt["parent_id"],)))
             and _ids(tuple(receipt.get(key) for key in (
                 "domain", "version", "input_id", "request_id", "guidance_id", "output_id")))
+            and ("input_checks" not in receipt or (
+                isinstance(receipt["input_checks"], list) and _check_names(receipt["input_checks"])))
             and isinstance(receipt.get("evidence_ids"), list) and _ids(receipt["evidence_ids"]))
 
 

@@ -17,7 +17,7 @@ from .modules import InputChecks
 
 _BYTES = "stored_bytes_against_registered_metadata"
 _FIELDS = "registered_fields_at_stored_record_index"
-_DELIVERY = ("transfer_status", "metadata_committed_at", "size_bytes", "file_name")
+_DELIVERY = ("transfer_status", "metadata_committed_at", "uploaded_at", "size_bytes", "file_name")
 
 
 def _mime(item):
@@ -34,7 +34,7 @@ def check_delivery_reference(delivery, item):
         if any(k in item for k in _DELIVERY):
             raise ValueError("Missing file delivery manifest")
         return
-    for key in (*_DELIVERY, "checksum_algorithm", "uploaded_at"):
+    for key in (*_DELIVERY, "checksum_algorithm"):
         if key in item and (item[key] != delivery.get(key) or type(item[key]) is not type(delivery.get(key))):
             raise ValueError("Conflicting file delivery metadata")
     if _mime(item) and _mime(item) != delivery["mime_type"]:
@@ -52,7 +52,7 @@ def delivery_manifest(artifact, entry):
                        for k in ("file_name", "metadata_committed_at", "storage_uri", "checksum"))
             or not re.fullmatch(r"(?:sha256:)?[a-f0-9]{64}", primary["checksum"].lower())):
         raise ValueError("Incomplete file delivery or unsupported checksum")
-    delivery = {k: primary[k] for k in (*_DELIVERY, "storage_uri", "checksum", "uploaded_at") if k in primary}
+    delivery = {k: primary[k] for k in (*_DELIVERY, "storage_uri", "checksum") if k in primary}
     delivery.update(checksum_algorithm="sha256", mime_type=_mime(primary) or _mime(artifact) or _mime(entry))
     for item in (artifact, entry):
         check_delivery_reference(delivery, item)

@@ -141,6 +141,23 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(tuple(initial.output["transformation_lineage"]), ("parse:v1",))
         self.assertEqual(initial, self.convert())
 
+    def test_upload_timestamp_alone_cannot_fall_back_to_metadata_only_verification(self):
+        for location in ("artifact", "capture", "row"):
+            with self.subTest(location=location):
+                capture, artifact, row = deepcopy((self.capture, self.artifact, self.row))
+                row["_source_artifacts"] = [dict(artifact)]
+                target = {"artifact": artifact, "capture": capture["artifact_manifest"][0],
+                          "row": row["_source_artifacts"][0]}[location]
+                target["uploaded_at"] = "2026-01-05T00:00:00Z"
+                with self.assertRaisesRegex(ValueError, "delivery"):
+                    capture_to_quant(
+                        capture, artifact, row, cutoff=self.cutoff, verify_link=self.verify_link,
+                        from_capture=lambda *_args, **_kwargs: self.fail("Unexpected conversion"),
+                        record=self.records.append,
+                    )
+                self.assertEqual(self.records[-1]["status"], "rejected")
+        self.assertEqual(self.convert().receipt["status"], "verified")
+
     def test_bad_capture_stops_before_quant(self):
         for key, value in [("checksum", "bad"), ("source_capture_id", "bad"), ("storage_uri", "")]:
             with self.subTest(key=key):
