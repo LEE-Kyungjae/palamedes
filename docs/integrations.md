@@ -174,6 +174,45 @@ One received at `2026-01-03T00:00:00.000000001Z` is still in the future.
 Palamedes compares all supplied fractional digits. It cannot recover digits
 that the host rounded or dropped before recording the timestamp.
 
+### Replay a comparison from a local file
+
+The investment host can save the eligible revisions and the query together.
+Use the same `samples` and `query` as above. Prepare a fresh input from the original
+history for each cutoff. Keep this file on the host because it can contain storage
+locations and source metadata.
+
+```python
+from pathlib import Path
+from palamedes_sdk.local_files import write_new_json
+from palamedes_sdk.quant_research import quant_comparison_input
+
+write_new_json(Path("input.json"), quant_comparison_input(samples, **query))
+```
+
+```sh
+palamedes quant-compare --input input.json --output report.json
+palamedes quant-verify --input input.json --report report.json
+```
+
+The first command prints the measurements and saves the comparison with its
+receipt. The second recomputes it without a model, database or file reader for
+the original captures. It checks consistency with this input. The host must
+establish who supplied it and whether the history is complete.
+
+If both source statements may be shared, export them to a new file. The last
+command below checks a saved copy against the same calculation.
+
+```sh
+palamedes quant-verify --input input.json --report report.json --export-evidence pair.json
+palamedes quant-verify --input input.json --report report.json --evidence pair.json
+```
+
+Pass only `pair.json` to `planning-brief --evidence`. To check an existing plan,
+run `planning-verify` with its generation, receipt and `--evidence pair.json`.
+The planner checks the source receipts in order. Different cutoffs can select
+the same pair, so keep the Quant input and report to verify the cutoff.
+All output paths must be new. Duplicate JSON keys are rejected.
+
 ### Citing several sources in a plan
 
 `comparison_observations` replays the comparison with the same cutoff and history.
@@ -181,11 +220,11 @@ It returns the original claims for the baseline and current values in that order
 Use the `result`, `samples` and `query` above only if you can share both claims.
 
 ```python
-from palamedes_planning_brief import write_generation
 from pathlib import Path
+from palamedes_sdk.local_files import write_new_json
 
 pair = comparison_observations(result, samples, **query)
-write_generation(Path("observations.json"), pair.to_dict())
+write_new_json(Path("observations.json"), pair.to_dict())
 ```
 
 Pass `evidence=pair` to `generate_planning_brief` or use `--evidence observations.json`

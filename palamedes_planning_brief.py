@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Union
 
@@ -15,6 +13,7 @@ from palamedes_sdk.expert_prompt import Technique, load_techniques, refine_promp
 from palamedes_sdk.modules import (
     JOIN_CONTRACT, Module, Observation, ObservationSet, Outcome, run_module, verify_parent_observations,
 )
+from palamedes_sdk.local_files import read_json_object, write_new_json
 from palamedes_chat import _provider_json, provider_from_config
 from palamedes_evidence_bundle import LANE_CAPS, MAX_TEXT_CHARS, MAX_TOTAL_BYTES
 from palamedes_mission import validate_scale_adaptive_planning_brief
@@ -442,29 +441,11 @@ def _require_new_output(path: Path) -> None:
 def write_generation(path: Path, result: Dict[str, Any]) -> None:
     """Publish a complete file exclusively, even if another writer finishes first."""
     _require_new_output(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
-    try:
-        with temporary:
-            json.dump(result, temporary, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
-            temporary.write("\n")
-        try:
-            os.link(temporary.name, path)
-        except FileExistsError as exc:
-            raise ValueError(f"output already exists: {path}") from exc
-    finally:
-        Path(temporary.name).unlink(missing_ok=True)
+    write_new_json(path, result)
 
 
 def _read_object(filename):
-    path = Path(filename).expanduser()
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ValueError(f"Cannot read JSON file {path}: {exc}") from exc
-    if not isinstance(value, dict):
-        raise ValueError(f"Expected a JSON object in {path}")
-    return value
+    return read_json_object(filename)
 
 
 def cmd_planning_verify(args: Any) -> None:
@@ -473,6 +454,15 @@ def cmd_planning_verify(args: Any) -> None:
         _read_object(args.generation), summary.get("receipt"), summary.get("receipt_id"),
         parents=summary.get("parents", ()), mission_record=_read_object(args.mission) if args.mission else None,
     )
+    if getattr(args, "evidence", None):
+        original, _ = _read_evidence(args.evidence)
+        items = original.observations if isinstance(original, ObservationSet) else (original,)
+        receipt = summary["receipt"]
+        # Both the saved and the independently supplied observations have already
+        # passed their chain checks. Compare the direct parents, including order.
+        if [item.receipt_id for item in items] != receipt.get("parent_ids", [receipt.get("parent_id")]):
+            raise ValueError("Planning evidence differs from the supplied observations")
+        report["evidence_checked"] = True
     print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
 
 

@@ -164,6 +164,45 @@ collection_receipt)` 목록을 직접 전달할 수 있습니다. 두 날짜의 
 제외합니다. Palamedes는 전달받은 초의 소수점 이하 자릿수를 모두 비교합니다.
 호스트가 기록하기 전에 반올림하거나 버린 자릿수는 복원할 수 없습니다.
 
+### 저장한 자료로 비교 다시 실행하기
+
+투자 호스트는 기준 시각에 사용할 수 있던 수정 이력과 조회 조건을 한 파일에
+저장할 수 있습니다. 위의 `samples`와 `query`를 함께 사용합니다. 기준 시각을 바꾸면
+원래 이력에서 입력을 다시 만드세요. 이 파일에는 원본 저장 위치와 출처 정보가
+들어갈 수 있으므로 투자 호스트 안에서만 보관합니다.
+
+```python
+from pathlib import Path
+from palamedes_sdk.local_files import write_new_json
+from palamedes_sdk.quant_research import quant_comparison_input
+
+write_new_json(Path("input.json"), quant_comparison_input(samples, **query))
+```
+
+```sh
+palamedes quant-compare --input input.json --output report.json
+palamedes quant-verify --input input.json --report report.json
+```
+
+첫 명령은 두 관측값과 차이를 출력하고 비교 결과와 실행 기록을 함께 저장합니다.
+두 번째 명령은 모델 호출이나 DB 접속, 원본 파일 조회 없이 입력 파일만으로 비교를
+다시 실행합니다. 자료를 누가 제공했는지, 이력이 빠짐없이 들어 있는지는 호스트가
+확인해야 합니다.
+
+원문 두 건을 공유할 권한이 있으면 아래 첫 명령으로 새 파일에 저장합니다.
+두 번째 명령은 보관한 원문을 같은 조건으로 다시 계산한 결과와 대조합니다.
+
+```sh
+palamedes quant-verify --input input.json --report report.json --export-evidence pair.json
+palamedes quant-verify --input input.json --report report.json --evidence pair.json
+```
+
+기획에는 `planning-brief --evidence pair.json`으로 원문 묶음만 전달합니다. 저장된
+기획은 `planning-verify`에 기획 결과와 실행 기록, `--evidence pair.json`을 함께
+지정하면 원문과 인용 순서까지 대조합니다. 서로 다른 기준 시각에 같은 원문이 선택될
+수 있으므로 기준 시각을 확인하려면 Quant 입력과 비교 결과도 보관하세요. 출력에는
+항상 새 경로를 사용합니다. 같은 키를 중복해서 쓴 JSON은 읽지 않습니다.
+
 ### 여러 원문을 기획에 인용하기
 
 `comparison_observations`는 같은 시점과 수정 이력으로 비교를 다시 실행한 뒤 기준값과
@@ -171,11 +210,11 @@ collection_receipt)` 목록을 직접 전달할 수 있습니다. 두 날짜의 
 기획에 전달하세요. 아래 코드는 위 예제의 `result`, `samples`, `query`를 사용합니다.
 
 ```python
-from palamedes_planning_brief import write_generation
 from pathlib import Path
+from palamedes_sdk.local_files import write_new_json
 
 pair = comparison_observations(result, samples, **query)
-write_generation(Path("observations.json"), pair.to_dict())
+write_new_json(Path("observations.json"), pair.to_dict())
 ```
 
 `generate_planning_brief(..., evidence=pair)`로 직접 전달하거나 CLI에서

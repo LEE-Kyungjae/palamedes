@@ -133,6 +133,42 @@ class ExpertCliTests(unittest.TestCase):
         self.assertIn("upstream", self.verify_saved(summary, success=False))
         self.assertEqual(len(self.calls), 2)
 
+    def test_quant_input_through_planning_and_independent_evidence_replay(self):
+        from palamedes_sdk.modules import ObservationSet
+        from test_quant_handoff import cli, inventory, request
+
+        host = inventory()
+        pair = self.root / "observations.json"
+        source, comparison = self.root / "private.json", self.root / "comparison.json"
+        write_generation(source, request(host))
+        result = cli(self.root, "quant-compare", "--input", source, "--output", comparison)
+        self.assertEqual(result["difference"], "5")
+        cli(self.root, "quant-verify", "--input", source, "--report", comparison, "--export-evidence", pair)
+        saved = json.loads(pair.read_text(encoding="utf-8"))
+        observations = ObservationSet.from_dict(saved).checked_observations("quant")
+        cite_all(self.responses[-1], observations)
+        summary = self.cli("--evidence", str(pair), "--expert-domain", "quant")
+        self.assertEqual(summary["receipt"]["terms"], ["Point-in-Time Analysis"])
+        for payload in self.calls:
+            self.assertEqual(payload["source_observations"], observations)
+            for private in ("storage_uri", "difference", host.late.point["evidence_id"]):
+                self.assertNotIn(private, json.dumps(payload))
+
+        receipt = self.root / "summary.json"
+        write_generation(receipt, summary)
+        verify = ["planning-verify", "--generation", self.output, "--receipt", receipt, "--mission", self.mission]
+        checked = cli(self.root, *verify, "--evidence", pair)
+        self.assertTrue(checked["evidence_checked"])
+        self.assertEqual(checked["domains"], ["collection", "quant", "collection", "quant", "planning"])
+        self.assertFalse(checked["execution_authority_issued"])
+        first, second = self.root / "first.json", self.root / "second.json"
+        for path, item in zip((first, second), saved["observations"]):
+            write_generation(path, item)
+        self.assertTrue(cli(self.root, *verify, "--evidence", first, "--evidence", second)["evidence_checked"])
+        cli(self.root, *verify, "--evidence", second, "--evidence", first, success=False)
+        cli(self.root, *verify, "--evidence", second, success=False)
+        self.assertEqual(len(self.calls), 2)
+
     def test_repeated_sources_and_offline_verification_with_shared_ancestors(self):
         pair = example_set()
         options = []

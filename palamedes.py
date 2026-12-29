@@ -3767,6 +3767,7 @@ def cmd_team(args: argparse.Namespace) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     from palamedes_chat import provider_names
+    from palamedes_sdk.quant_cli import add_quant_commands
 
     available_providers = provider_names(include_aliases=True)
     p = argparse.ArgumentParser(description="Palamedes local planning and mission intelligence")
@@ -3782,6 +3783,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--name", type=str, default="")
     s.add_argument("--json", action="store_true")
     s.set_defaults(func=cmd_workspace)
+
+    add_quant_commands(sub)
 
     s = sub.add_parser("chat", help="Start an interactive AI-backed Palamedes session.")
     s.add_argument(
@@ -3810,6 +3813,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("planning-verify", help="Recheck a planning result and receipt chain offline.")
     s.add_argument("--generation", required=True, help="Saved planning generation JSON.")
+    s.add_argument("--evidence", action="append",
+                   help="Check the original observations in order. Repeat for multiple files.")
     s.add_argument("--receipt", required=True, help="JSON summary printed by planning-brief.")
     s.add_argument("--mission", help="Check the original mission record too.")
     s.set_defaults(func=cmd_planning_verify)

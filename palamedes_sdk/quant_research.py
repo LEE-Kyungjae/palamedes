@@ -261,3 +261,72 @@ def comparison_observations(result: Outcome, samples: Iterable[MetricSample], **
         packet = outcome.export_observation(parents=[sample["collection_receipt"]])
         observations.append(Observation.from_dict(packet))
     return ObservationSet(tuple(observations))
+
+
+_INPUT_CONTRACT = "palamedes-quant-input/1"
+_RECEIPT_FIELDS = {
+    "contract", "domain", "version", "parent_id", "execution_authority_issued", "request_id",
+    "input_id", "guidance_id", "terms", "status", "output_id", "evidence_ids",
+    "module_prompt_id", "input_checks", "observation_fields", "observation_id",
+}
+
+
+def _check_portable_sample(sample):
+    # The original receipts must cross the host boundary unchanged. Do not carry
+    # arbitrary provider responses or host annotations in the exported chain.
+    for receipt in (sample["collection_receipt"], sample["evidence"]["receipt"]):
+        if not isinstance(receipt, dict) or set(receipt) - _RECEIPT_FIELDS:
+            raise ValueError("Unexpected fields in a source receipt")
+        for key in ("terms", "input_checks"):
+            values = receipt.get(key, [])
+            if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+                raise ValueError("Invalid source receipt labels")
+        if "module_prompt_id" in receipt:
+            _text(receipt, "module_prompt_id")
+    if ({"observation_fields", "observation_id"}.intersection(sample["collection_receipt"])
+            or sample["evidence"]["receipt"].get("observation_fields") != ["evidence_id", "claim"]):
+        raise ValueError("Unexpected source observation fields")
+    evidence = sample["evidence"]["output"]
+    _text(evidence, "source_id")
+    if not isinstance(evidence.get("currency"), str):
+        raise ValueError("Expected a currency string on the measurement")
+
+
+def quant_comparison_input(
+    samples: Iterable[MetricSample], *, metric: str, subject: str, baseline_at: str,
+    current_at: str, cutoff: str,
+) -> dict:
+    """Prepare a host-private file for a single comparison, including the eligible revisions.
+
+    Use the same query to obtain ledger samples. This file can contain storage
+    metadata. Only export observations after checking disclosure rights.
+    """
+    inputs = _comparison_inputs(samples, metric=metric, subject=subject, baseline_at=baseline_at,
+                                current_at=current_at, cutoff=cutoff)
+    _selected_samples(inputs)
+    for sample in inputs["samples"]:
+        _check_portable_sample(sample)
+    return {"contract": _INPUT_CONTRACT, "inputs": inputs, "input_id": fingerprint(inputs)}
+
+
+def read_quant_input(packet: dict) -> tuple[tuple[MetricSample, ...], dict]:
+    """Reconstruct only a canonical, already scoped local input. Never follow a stored URI."""
+    if (not isinstance(packet, dict) or set(packet) != {"contract", "inputs", "input_id"}
+            or packet["contract"] != _INPUT_CONTRACT or not isinstance(packet["inputs"], dict)):
+        raise ValueError("Expected a Palamedes Quant input")
+    inputs = packet["inputs"]
+    fields = ("metric", "subject", "baseline_at", "current_at", "cutoff")
+    if (set(inputs) != {*fields, "samples"} or not isinstance(inputs["samples"], list)
+            or packet["input_id"] != fingerprint(inputs)):
+        raise ValueError("Invalid Quant input fields or fingerprint")
+    query = {name: inputs[name] for name in fields}
+    try:
+        samples = tuple(MetricSample(s["point"], Outcome(**s["evidence"]), s["collection_receipt"],
+                                     s["recorded_at"]) for s in inputs["samples"])
+        # This also rejects appended out-of-scope history, duplicates and extra fields.
+        canonical = quant_comparison_input(samples, **query)
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("Invalid Quant sample") from exc
+    if canonical["input_id"] != packet["input_id"]:
+        raise ValueError("Noncanonical Quant input for this series and cutoff")
+    return samples, query
