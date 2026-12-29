@@ -214,6 +214,16 @@ term spelling, action, check and source. They may add cues. Each technique
 then occupies one candidate slot. A conflict stops the request before any model
 call. Keep each domain and term pair unique within a file. Depth 0 skips the files.
 
+To share these rules with a standalone skill, bundle
+[term_matching.py](../palamedes_sdk/term_matching.py) and call
+`select_techniques(request, rows)`. It uses only the Python standard library.
+Pass rows from allowed domains with `domain`, `term` and `cues` attributes.
+The matcher returns up to three rows, giving each domain a slot before repeats.
+For example, `Skip scenario probabilities and verify the checksum` selects only
+Fixity Check. To compare results, use the same matcher version, catalog, row
+order and domains. Structured Planning fields and restrictions can also affect
+selection. The SDK does not load local skills automatically.
+
 ### Checking a frozen scenario forecast
 
 Quant uses the [full Brier score](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.brier_score_loss.html)

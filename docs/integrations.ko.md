@@ -203,6 +203,14 @@ python3 -m palamedes prompt-preview --mission mission.json \
 검색어를 합치고 후보 하나로 셉니다. 내용이 다르면 모델을 호출하기 전에 오류를 냅니다.
 한 파일 안에서는 같은 분야에 같은 기법을 두 번 적을 수 없습니다. 깊이 0에서는 파일을 읽지 않습니다.
 
+독립 스킬에서도 같은 규칙을 쓰려면 [term_matching.py](../palamedes_sdk/term_matching.py)를
+스킬에 포함하고 `select_techniques(request, rows)`를 호출하세요. 파이썬 표준 라이브러리만
+필요합니다. 호출자가 허용한 분야에서 `domain`, `term`, `cues` 속성이 있는 항목을 넘기면
+분야별로 한 개씩 먼저 고르고 최대 세 개를 돌려줍니다. 예를 들어
+`Skip scenario probabilities and verify the checksum`은 원본 무결성만 고릅니다.
+같은 요청을 비교할 때는 규칙 파일과 용어표 버전, 항목 순서, 분야를 맞추세요.
+기획의 구조화 필드와 제약도 후보에 영향을 줍니다. SDK는 로컬 스킬을 자동으로 읽지 않습니다.
+
 ### 확정한 시나리오의 예측 점수 확인하기
 
 Quant는 시나리오가 두 개일 때도 [브라이어 점수](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.brier_score_loss.html)를

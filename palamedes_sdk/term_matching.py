@@ -1,0 +1,167 @@
+"""Select techniques by request and constraints using only the standard library."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Callable, Iterable, Optional, Protocol, TypeVar
+
+
+class _Term(Protocol):
+    @property
+    def domain(self) -> str: ...
+
+    @property
+    def term(self) -> str: ...
+
+    @property
+    def cues(self) -> str: ...
+
+
+_Item = TypeVar("_Item", bound=_Term)
+
+
+def _normalized(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+
+_TERMINOLOGY = r"(?:(?:expert )?terminology|expert terms|prompt enrichment)\b"
+_SKIP = re.compile(
+    r"용어\s*(?:보강|추가)(?:은|을|도)?\s*(?:끄|꺼|없이|하지\s*(?:마|말)|금지|생략|중지|비활성)"
+    r"|원문\s*그대로\s*(?:전달|번역|표시|저장)만"
+    rf"|\b(?:disable|skip|without(?: adding| using)?|no|(?:do not|don't) (?:add|use|enhance)) {_TERMINOLOGY}"
+    r"|^(?:잠만잠만|(?:그만해|멈춰|중지해|중단해)(?:\s*줘)?|stop here|cancel this)(?=$|[.,!?\s])"
+    r"|^(?:중지|중단|취소|그만|stop|cancel)[.!?]*$"
+)
+_READ_ONLY = re.compile(
+    r"(?:원문\s*그대로|보여\s*줘(?:봐)?|열어\s*줘|(?:번역|재생|저장|설치|조회|전달|확인|표시)(?:만)?\s*(?:해\s*줘|해)?)[.!?]*$"
+    r"|(?:뜻|의미|정의)(?:만|를|을)?\s*(?:알려\s*줘|설명해)[.!?]*$"
+    r"|^(?:please\s+)?(?:(?:define|explain) the term|what does\b.*?\bmean)\b"
+    r"|^(?:please\s+)?(?:(?:just|only)\s+)?(?:show|display|open|play|translate|save|install|list)\b"
+)
+_WORK_VERB = (
+    r"(?:implement|review|improve|update|fix|design|diagnose|analyze|verify|validate|compare|"
+    r"write|check|edit|change|evaluate|rewrite|deduplicate|test)"
+)
+# In a display request, distinguish an action from the name of a prior review.
+_WORK = re.compile(
+    r"(?:구현|검토|개선|수정|리팩터링|설계|진단|분석|검증|비교|작성)(?:을|를)?\s*(?:하|해|한\s*(?:뒤|다음)|후)|줄이|고쳐"
+    rf"|(?:^|\b(?:and|then|also|but)\s+|[,.]\s*){_WORK_VERB}\b"
+)
+_EXCLUDE = re.compile(
+    r"\s*(?:(?:이란|란|이|가|은|는)?\s*(?:뭐야|뭔가요|무엇인가요)"
+    r"|(?:은|는|을|를|만)?\s*(?:(?:모두|둘 다)\s*)?(?:"
+    r"유지(?!보수)|그대로|제외(?!\s*하지\s*(?:마|말|않))|말고|건드리지|바꾸지|빼(?:고|\s*줘)|놔두|놔둬|"
+    r"보여\s*(?:줘|주고|주되|주기만)|"
+    r"(?:(?:변경|추가|적용|수정|사용|검증|검토|실행|수행|진행)(?:은|는|을|를)?\s*)?하지\s*(?:마|말|않)))"
+)
+_MODIFIERS = r"(?:(?:the|a|an|existing|current)\s+){0,2}"
+_ACTION = rf"(?:use|modify|run|touch|{_WORK_VERB})"
+_CUE_VERB = re.compile(_ACTION + r" ")
+_EXCLUDE_PREFIX = re.compile(
+    rf"\b(?:(?<!do not )(?<!don't )(?<!never )(?:exclude|skip|keep|preserve)|without|no|show|display|what is|"
+    rf"(?P<negative>do not|don't|never) {_ACTION}) {_MODIFIERS}"
+)
+_OR_ACTION = re.compile(rf"\bor {_ACTION} {_MODIFIERS}$")
+_CONNECTOR = r"(?:[,·/、&]|과|와|하고|및|이랑|랑|또는|\b(?:and|or)\b)"
+_AFTER_CONNECTOR = re.compile(_CONNECTOR + r"\s*" + _MODIFIERS + "$")
+_BEFORE_CONNECTOR = re.compile(r"\s*" + _CONNECTOR)
+_BOUNDARY = re.compile(r"[.!?;:。！？]|\b(?:but|then|instead|except)\b|(?:하지만|대신|다음에|하고 나서)")
+
+
+def _linked(phrase: str) -> bool:
+    return not (_BOUNDARY.search(phrase) or _WORK.search(phrase))
+
+
+def _excluded(text: str, start: int, end: int) -> bool:
+    """Recognize lists without loading other domains to identify their nouns."""
+    if _EXCLUDE.match(text, end):
+        return True
+    # Check only a bounded neighborhood, even in a long transcript with repeated cues.
+    if _BEFORE_CONNECTOR.match(text, end):
+        after = _EXCLUDE.search(text, end, end + 192)
+        if after and _linked(text[end:after.start()]):
+            return True
+    # In "verify the checksum" the verb is part of the cue. Include it when
+    # distinguishing "skip X and verify ..." from "do not ... or verify ...".
+    verb = _CUE_VERB.match(text, start, end)
+    target = verb.end() if verb else start
+    for before in _EXCLUDE_PREFIX.finditer(text, max(0, start - 192), target):
+        if before.end() in (start, target):
+            return True
+        linked = _AFTER_CONNECTOR.search(text, before.end(), target)
+        if before["negative"]:
+            linked = linked or _OR_ACTION.search(text, before.end(), target)
+        if linked and _linked(text[before.end():target]):
+            return True
+    return False
+
+
+def _word_pattern(literal: str, *, flexible_spacing: bool = False) -> str:
+    pattern = re.escape(literal)
+    if flexible_spacing:
+        pattern = pattern.replace(r"\ ", r"\s*")
+    if literal.isascii():
+        return rf"(?<![A-Za-z0-9_]){pattern}(?![A-Za-z0-9_])"
+    return pattern
+
+
+def _score(text: str, item: _Term, *, restriction: bool = False) -> int:
+    """A negative score vetoes a field match even without a positive text match."""
+    # Scan once, longest first. A shorter alias inside an excluded name must
+    # not count as an independent request for the same technique.
+    aliases = dict.fromkeys(map(_normalized, [item.term, *item.cues.split("|")]))
+    cues = sorted(aliases, key=len, reverse=True)
+    pattern = "|".join(f"({_word_pattern(cue, flexible_spacing=True)})" for cue in cues)
+    score = 0
+    for match in re.finditer(pattern, text):
+        cue = cues[match.lastindex - 1]
+        start, end = match.span()
+        # The skill's Korean socket cue also matches the end of "웹소켓".
+        if (cue.startswith("소켓") and item.term == "Unix Domain Socket"
+                and text.endswith(("웹", "웹 ", "web", "web "), 0, start)):
+            continue
+        if _excluded(text, start, end):
+            if restriction:
+                return -1
+            if not score:
+                score = -1
+        else:
+            score = max(score, len(cue))
+            if not restriction and score == len(cues[0]):
+                break
+    return score
+
+
+def select_techniques(
+    request: str,
+    techniques: Iterable[_Item],
+    *,
+    field_match: Optional[Callable[[_Item], bool]] = None,
+    non_goals: Iterable[str] = (),
+    constraints: Iterable[str] = (),
+) -> list[_Item]:
+    """Rank eligible rows. Callers own domain filtering, row validation and any field evidence."""
+    text = _normalized(request)
+    if not text or _SKIP.search(text) or (_READ_ONLY.search(text) and not _WORK.search(text)):
+        return []
+    rules = tuple(map(_normalized, constraints))
+    if any(_SKIP.search(rule) for rule in rules):
+        return []
+    goals = tuple(map(_normalized, non_goals))
+    matches = []
+    for item in techniques:
+        score = _score(text, item)
+        if score < 0 or (not score and (field_match is None or not field_match(item))):
+            continue
+        if any(_score(goal, item) for goal in goals):
+            continue
+        if any(_score(rule, item, restriction=True) < 0 for rule in rules):
+            continue
+        matches.append((item, score))
+    # Keep one relevant technique per requested domain before filling the three slots.
+    first, rest, seen = [], [], set()
+    for item, _ in sorted(matches, key=lambda pair: -pair[1]):
+        (rest if item.domain in seen else first).append(item)
+        seen.add(item.domain)
+    return (first + rest)[:3]
