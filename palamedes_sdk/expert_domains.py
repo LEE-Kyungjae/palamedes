@@ -42,3 +42,9 @@ COLLECTION = (
               "Compare replayed records and locate the first divergent transformation.",
               "DataGround docs/multimodal-dw-architecture.md"),
 )
+
+
+def planning_techniques(domains=(), catalog=()):
+    """Combine built-ins with only the catalog domains explicitly selected by the host."""
+    allowed = {"planning", *domains}
+    return tuple(item for item in (*PLANNING, *QUANT, *COLLECTION, *catalog) if item.domain in allowed)

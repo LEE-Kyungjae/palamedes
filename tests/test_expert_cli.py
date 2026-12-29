@@ -1,0 +1,200 @@
+"""Exercise the real planner CLI over loopback using deterministic model replies."""
+
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+from palamedes_observe import fingerprint
+from palamedes_planning_brief import generate_planning_brief, write_generation
+from palamedes_sdk.expert_domains import PLANNING
+from palamedes_sdk.expert_prompt import expert_prompt, load_techniques, refine_prompt
+from test_expert_prompt import RecordingProvider
+from test_palamedes_planning_brief import direction_brief
+
+
+CLI = Path(__file__).resolve().parents[1] / "palamedes.py"
+TABLE = """domain\tterm\tcues\taction\tcheck\tsource
+planning\tScope Control\t범위 합의\tSet scope\tConfirm omissions\tmanual
+verification\tRegression Testing\t회귀 검사\tReplay prior failures\tCheck controls\tmanual
+foreign\tUnrelated Term\t회귀 검사\tother\tother\tprivate reference
+"""
+
+
+class ExpertCliTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.mission = self.root / "mission.json"
+        self.mission.write_text(json.dumps({"mission": "범위 합의, 회귀 검사와 백테스트"}), encoding="utf-8")
+        self.table = self.root / "terms.tsv"
+        self.table.write_text(TABLE, encoding="utf-8")
+        self.output = self.root / "brief.json"
+        self.calls = []
+        self.responses = [direction_brief("draft"), direction_brief("final")]
+        calls, responses = self.calls, self.responses
+
+        class Provider(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                calls.append(json.loads(message["messages"][-1]["content"]))
+                if not responses:
+                    self.send_error(400, "Unexpected call")
+                    return
+                event = {"choices": [{"delta": {"content": json.dumps(responses.pop(0))}}],
+                         "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}}
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(("data: " + json.dumps(event) + "\n\ndata: [DONE]\n\n").encode())
+
+        server = HTTPServer(("127.0.0.1", 0), Provider)
+        self.endpoint = f"http://127.0.0.1:{server.server_port}/v1"
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+
+    def cli(self, *extra, success=True):
+        env = dict(os.environ, PALAMEDES_TEST_KEY="", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+        response = subprocess.run(
+            [sys.executable, "-B", str(CLI), "planning-brief", "--mission", str(self.mission),
+             "--planning-stage", "direction", "--provider", "openai-compatible", "--model", "test",
+             "--provider-base-url", self.endpoint, "--provider-api-key-env", "PALAMEDES_TEST_KEY",
+             "--output", str(self.output), *extra],
+            env=env, cwd=self.root, capture_output=True, timeout=20, text=True,
+        )
+        if success:
+            self.assertEqual(response.returncode, 0, response.stderr)
+            return json.loads(response.stdout)
+        self.assertNotEqual(response.returncode, 0)
+        self.assertNotIn("Traceback", response.stderr)
+        return response.stderr
+
+    def test_domain_opt_in_and_receipt(self):
+        summary = self.cli("--expert-catalog", str(self.table), "--expert-domain", "verification",
+                           "--expert-domain", "quant", "--max-calls", "2")
+        self.assertEqual(len(self.calls), 2)
+        output = json.loads(self.output.read_text(encoding="utf-8"))
+        self.assertEqual(summary["receipt"]["output_id"], fingerprint(output))
+        self.assertEqual(summary["receipt_id"], fingerprint(summary["receipt"]))
+        self.assertEqual(summary["receipt"]["terms"],
+                         ["Scope Control", "Regression Testing", "Point-in-Time Analysis"])
+        for payload in self.calls:
+            self.assertEqual(payload["expert_prompt"], output["expert_prompt"])
+            self.assertNotIn("private reference", str(payload))
+        self.assertEqual(summary["call_count"], len(self.calls))
+
+    def test_default_does_not_load_other_domains(self):
+        self.cli("--expert-catalog", str(self.table))
+        self.assertEqual([item["term"] for item in self.calls[0]["expert_prompt"]["techniques"]],
+                         ["Scope Control"])
+
+    def test_bypass_skips_catalog_and_extra_calls(self):
+        summary = self.cli("--expert-depth", "0", "--expert-catalog", "unavailable.tsv")
+        self.assertEqual(summary["receipt"]["terms"], [])
+        self.assertEqual(len(self.calls), 2)
+        self.assertNotIn("expert_prompt", self.calls[0])
+
+    def test_review_and_usage(self):
+        self.responses[:0] = [{"text": "criteria"}, {"Point-in-Time Analysis": "cutoff"},
+                              {"text": "Apply Point-in-Time Analysis at the cutoff."},
+                              {"pass": True, "issues": []}]
+        summary = self.cli("--expert-depth", "2", "--expert-domain", "quant", "--max-calls", "6")
+        self.assertEqual([item.get("stage") for item in self.calls], ["D1", "D2", "D5", "D6", None, None])
+        self.assertEqual(summary["call_count"], 6)
+        output = json.loads(self.output.read_text(encoding="utf-8"))
+        self.assertEqual(len(output["provider_usage"]), 6)
+        self.assertEqual(output["expert_prompt"]["reviewed_prompt"], output["expert_stages"]["D5"]["text"])
+
+    def test_refuse_bad_input_before_a_model_call(self):
+        for flags, message in [
+            (["--max-calls", "1"], "budget"),
+            (["--max-calls", "5", "--expert-depth", "2", "--expert-domain", "quant"], "budget"),
+            (["--expert-domain", "misspelled"], "domain"),
+            (["--expert-catalog", "absent.tsv"], "catalog"),
+        ]:
+            with self.subTest(flags=flags):
+                self.assertIn(message, self.cli(*flags, success=False).lower())
+                self.assertEqual(self.calls, [])
+                self.assertFalse(self.output.exists())
+        self.output.write_text("preserved", encoding="utf-8")
+        self.assertIn("already exists", self.cli(success=False))
+        self.assertEqual(self.output.read_text(encoding="utf-8"), "preserved")
+        self.assertEqual(self.calls, [])
+
+    def test_budget_stops_before_an_unaffordable_retry(self):
+        self.responses[:0] = [{"text": "criteria"}, {"Point-in-Time Analysis": "cutoff"},
+                              {"text": "missing"}, {"pass": True, "issues": []}]
+        error = self.cli("--expert-depth", "2", "--expert-domain", "quant", "--max-calls", "7", success=False)
+        self.assertIn("budget", error)
+        self.assertEqual(len(self.calls), 4)
+        self.assertFalse(self.output.exists())
+
+
+class ExpertSelectionTests(unittest.TestCase):
+    def test_first_match_per_requested_domain_before_repeats(self):
+        items = PLANNING + load_techniques(io.StringIO(TABLE))
+        guidance = expert_prompt("회귀 검사와 Interface Contract, Dependency Mapping, Decision Gate",
+                                 "planning", items, supporting_domains=("verification",))
+        self.assertEqual([item["term"] for item in guidance["techniques"]],
+                         ["Interface Contract", "Regression Testing", "Dependency Mapping"])
+
+    def test_preserve_exclusions_and_no_embedded_identifiers(self):
+        for request in ("no hypothesis", "do not use hypothesis", "hypothesis_test", "의존성 변경하지 말고",
+                        "가설 용어 보강하지 마", "가설 원문 그대로", "가설을 추가하지 마"):
+            self.assertEqual(expert_prompt(request, "planning", PLANNING), {}, request)
+
+    def test_d6_cannot_count_prefixes_as_exact_terms(self):
+        guidance = expert_prompt("승인 조건", "planning", PLANNING)
+        stages = []
+
+        def invoke(stage, inputs):
+            stages.append(stage)
+            return {"D1": {"text": "criteria"}, "D2": {"Decision Gate": "stop"},
+                    "D5": {"text": "Verify Decision Gateway."}, "D6": {"pass": True, "issues": []},
+                    "D7": {"text": "Decision Gate에서 승인 근거를 확인한다."},
+                    "D6b": {"pass": True, "issues": []}}[stage]
+
+        result = refine_prompt("승인 조건", guidance, invoke, depth=2)
+        self.assertEqual(stages[-2:], ["D7", "D6b"])
+        self.assertIn("Decision Gate에서", result["prompt"])
+
+    def test_no_match_needs_only_two_calls(self):
+        provider = RecordingProvider([])
+        result = generate_planning_brief({"mission": "Dialogue"}, provider,
+                                         planning_stage="direction", expert_depth=4, max_calls=2)
+        self.assertEqual(result["call_count"], 2)
+
+    def test_concurrent_results_never_replace_each_other_or_temp_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "brief.json"
+            other = output.with_suffix(".json.tmp")
+            other.write_text("preserve", encoding="utf-8")
+            barrier = threading.Barrier(4)
+
+            def writer(index):
+                barrier.wait(timeout=5)
+                try:
+                    write_generation(output, {"index": index})
+                    return index
+                except ValueError:
+                    return None
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                written = [i for i in pool.map(writer, range(4)) if i is not None]
+            self.assertEqual(written, [json.loads(output.read_text(encoding="utf-8"))["index"]])
+            self.assertEqual(other.read_text(encoding="utf-8"), "preserve")
+            self.assertEqual(set(Path(directory).iterdir()), {output, other})

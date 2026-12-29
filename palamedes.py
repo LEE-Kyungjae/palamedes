@@ -3817,6 +3817,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--context-file", default="", help="Optional bounded project evidence text.")
     s.add_argument("--plan-scale", choices=("auto", "decision", "feature", "content", "service", "platform"), default="auto")
     s.add_argument("--planning-stage", choices=("direction", "concept", "approval", "delivery"), default="approval")
+    s.add_argument("--expert-depth", type=int, choices=(0, 2, 3, 4),
+                   help="Use local techniques by default, 0 to disable, or 2–4 for model review.")
+    s.add_argument("--expert-domain", action="append", default=[],
+                   help="Include another technique domain, such as collection or quant. Repeat for more.")
+    s.add_argument("--expert-catalog", help="Read additional techniques from an expert-terminology TSV.")
+    s.add_argument("--max-calls", type=int, help="Limit model calls across refinement and both planning steps.")
     s.add_argument("--provider", choices=available_providers, default="codex")
     s.add_argument("--model", default="")
     s.add_argument("--provider-base-url", default="")

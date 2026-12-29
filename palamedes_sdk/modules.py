@@ -44,6 +44,7 @@ class Module:
     execute: Callable[[dict, dict], dict]
     verify: Callable[[dict, dict], tuple[str, ...]]
     upstream_domain: Optional[str] = None
+    supporting_domains: tuple[str, ...] = ()
 
     def __post_init__(self):
         if not _ids((self.domain, self.version)):
@@ -53,8 +54,14 @@ class Module:
         if not callable(self.execute) or not callable(self.verify):
             raise TypeError("Module requires execution and verification callbacks")
         object.__setattr__(self, "techniques", tuple(self.techniques))
-        if any(item.domain != self.domain for item in self.techniques):
+        if isinstance(self.supporting_domains, str):
+            raise ValueError("Supporting domains must be a sequence of names")
+        object.__setattr__(self, "supporting_domains", tuple(self.supporting_domains))
+        domains = {item.domain for item in self.techniques}
+        if domains - {self.domain, *self.supporting_domains}:
             raise ValueError("Technique belongs to another module")
+        if set(self.supporting_domains) - domains:
+            raise ValueError("Unknown supporting domain")
         if len({_normalized(item.term) for item in self.techniques}) != len(self.techniques):
             raise ValueError("Duplicate module technique")
 
@@ -110,7 +117,8 @@ def run_module(module: Module, request: str, inputs: dict, *,
             snapshot["upstream"] = parent.checked_output(module.upstream_domain)
             receipt["parent_id"] = parent.receipt_id
         receipt["input_id"] = fingerprint(snapshot)
-        guidance = expert_prompt(request, module.domain, module.techniques, enabled=enabled)
+        guidance = expert_prompt(request, module.domain, module.techniques, enabled=enabled,
+                                 supporting_domains=module.supporting_domains)
         receipt["terms"] = [item["term"] for item in guidance.get("techniques", [])]
         receipt["guidance_id"] = fingerprint(guidance)
         phase = "execute"

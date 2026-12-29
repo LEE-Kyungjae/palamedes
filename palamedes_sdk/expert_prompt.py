@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import re
 import unicodedata
+from copy import deepcopy
 from dataclasses import asdict, dataclass
 from typing import Callable, Iterable, TextIO
 
@@ -25,6 +26,8 @@ class Technique:
     def __post_init__(self):
         if any(not isinstance(v, str) or not v.strip() for v in asdict(self).values()):
             raise ValueError("Each technique field must contain text")
+        if self.term != self.term.strip() or self.domain != self.domain.strip():
+            raise ValueError("Unexpected whitespace around domain or term")
         if any(not cue.strip() for cue in self.cues.split("|")):
             raise ValueError("Empty technique cue")
 
@@ -50,41 +53,56 @@ def load_techniques(stream: TextIO) -> tuple[Technique, ...]:
     return tuple(rows)
 
 
-_SKIP = re.compile(r"그대로 (보여|열어|번역|재생|전달)|용어 보강 (끄|꺼|없이)|잠만잠만|보여줘봐")
-_EXCLUDE = re.compile(r"\s*(은|는|을|를|만)?\s*(유지|그대로|제외|말고|건드리지|바꾸지|빼고)")
+_SKIP = re.compile(
+    r"그대로 (보여|열어|번역|재생|전달)|원문 그대로|용어 보강\s*(끄|꺼|없이|하지\s*마)|잠만잠만|보여줘봐"
+)
+_EXCLUDE = re.compile(
+    r"\s*(은|는|을|를|만)?\s*(유지|그대로|제외|말고|건드리지|바꾸지|빼고|(?:변경|추가|적용|수정)하지\s*(마|말|않))"
+)
+_EXCLUDE_PREFIX = re.compile(r"\b(?:exclude|skip|without|keep|no|do not use|don't use)\s+$")
+
+
+def _word_pattern(literal: str, *, flexible_spacing: bool = False) -> str:
+    pattern = re.escape(literal)
+    if flexible_spacing:
+        pattern = pattern.replace(r"\ ", r"\s*")
+    if literal.isascii():
+        return rf"(?<![A-Za-z0-9_]){pattern}(?![A-Za-z0-9_])"
+    return pattern
 
 
 def _score(text: str, item: Technique) -> int:
     score = 0
     for cue in map(_normalized, [item.term, *item.cues.split("|")]):
-        pattern = re.escape(cue).replace(r"\ ", r"\s*")
-        if cue.isascii():
-            pattern = rf"(?<![a-z0-9]){pattern}(?![a-z0-9])"
-        for match in re.finditer(pattern, text):
-            if _EXCLUDE.match(text, match.end()) or re.search(
-                r"\b(?:exclude|skip|without|keep)\s+$", text[:match.start()]
-            ):
-                return 0
+        for match in re.finditer(_word_pattern(cue, flexible_spacing=True), text):
+            if _EXCLUDE.match(text, match.end()) or _EXCLUDE_PREFIX.search(text[:match.start()]):
+                continue
             score = max(score, len(cue))
     return score
 
 
 def expert_prompt(request: str, domain: str, techniques: Iterable[Technique], *,
-                  enabled: bool = True) -> dict:
+                  enabled: bool = True, supporting_domains: tuple[str, ...] = ()) -> dict:
     """Return advisory context only. The caller retains the original request."""
     text = _normalized(request)
     if not enabled or _SKIP.search(text):
         return {}
-    matches = [(item, _score(text, item)) for item in techniques if item.domain == domain]
-    ranked = sorted(matches, key=lambda pair: -pair[1])
-    selected = [item for item, score in ranked if score][:3]
+    allowed = {domain, *supporting_domains}
+    matches = [(item, _score(text, item)) for item in techniques if item.domain in allowed]
+    # Keep one relevant technique per requested domain before filling the three slots.
+    first, rest, seen = [], [], set()
+    for item, score in sorted(matches, key=lambda pair: -pair[1]):
+        if score:
+            (rest if item.domain in seen else first).append(item)
+            seen.add(item.domain)
+    selected = (first + rest)[:3]
     if not selected:
         return {}
     return {
         "version": "expert-prompt/1",
         "domain": domain,
         "techniques": [
-            {key: getattr(item, key) for key in ("term", "action", "check", "source")}
+            {key: getattr(item, key) for key in ("domain", "term", "action", "check", "source")}
             for item in selected
         ],
         "instruction": (
@@ -102,8 +120,6 @@ def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], di
         raise ValueError("Expected depth 0, 2, 3 or 4")
     if not depth or not guidance:
         return {"prompt": request, "stages": {}}
-
-    from copy import deepcopy
 
     stages = {}
     techniques = guidance["techniques"]
@@ -137,7 +153,7 @@ def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], di
     prompt = write("D5", "Write a prompt preserving the request. Connect each exact term to "
                    "a target, action and check. Do not execute.", meanings=meanings, **rules)
     for review in ("D6", "D6b"):
-        missing = [term for term in terms if term not in prompt]
+        missing = [term for term in terms if not re.search(_word_pattern(term), prompt)]
         verdict = call(review, "Check scope, constraints, misuse and bare lists. Return JSON "
                        "with boolean pass and a list of issues.", meanings=meanings,
                        candidate=prompt, missing=missing)

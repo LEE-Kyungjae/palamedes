@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
-from palamedes_sdk.expert_domains import PLANNING
-from palamedes_sdk.expert_prompt import Technique, refine_prompt
+from palamedes_sdk.expert_domains import PLANNING, planning_techniques
+from palamedes_sdk.expert_prompt import Technique, load_techniques, refine_prompt
 from palamedes_sdk.modules import Module, run_module
 from palamedes_chat import _provider_json, provider_from_config
 from palamedes_mission import validate_scale_adaptive_planning_brief
@@ -135,6 +137,8 @@ def generate_planning_brief(
     context: str = "",
     expert_depth: Optional[int] = None,
     techniques: tuple[Technique, ...] = PLANNING,
+    supporting_domains: tuple[str, ...] = (),
+    max_calls: Optional[int] = None,
     record: Optional[Callable[[dict], None]] = None,
 ) -> Dict[str, Any]:
     """Keep the planning wire format while allowing hosts to record module outcomes."""
@@ -155,15 +159,15 @@ def generate_planning_brief(
         if isinstance(mission.get(key), str)
     )
     inputs = dict(mission_record=mission_record, plan_scale=plan_scale, planning_stage=planning_stage,
-                  context=context, expert_depth=expert_depth)
-    module = Module("planning", "1", techniques, execute, verify)
+                  context=context, expert_depth=expert_depth, max_calls=max_calls)
+    module = Module("planning", "1", techniques, execute, verify, supporting_domains=supporting_domains)
     outcome = run_module(module, request, inputs, record=record if record is not None else lambda _: None,
                          enabled=expert_depth != 0)
     return outcome.output
 
 
 def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, context,
-                    expert_depth, guidance):
+                    expert_depth, guidance, max_calls):
     if plan_scale not in PLAN_SCALES:
         raise ValueError(f"unsupported plan scale: {plan_scale}")
     if planning_stage not in PLAN_STAGES:
@@ -185,8 +189,16 @@ def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, con
     # None uses local guidance. Zero disables it. Positive depths opt into model calls.
     usage = []
     stages = {}
+    if expert_depth is not None and (type(expert_depth) is not int or expert_depth not in (0, 2, 3, 4)):
+        raise ValueError("Expected depth 0, 2, 3 or 4")
+    minimum = 2 + (expert_depth + 2 if guidance and expert_depth else 0)
+    if max_calls is not None and (type(max_calls) is not int or max_calls < minimum):
+        raise ValueError(f"Model call budget requires at least {minimum} calls for this request")
     if expert_depth is not None:
         def invoke(stage, inputs):
+            # Reserve the recheck and both planning calls before spending on a repair.
+            if stage == "D7" and max_calls is not None and len(usage) + 4 > max_calls:
+                raise ValueError("Model call budget cannot cover repair, recheck and planning")
             output = _provider_json(
                 provider,
                 system=("Refine planning guidance only. Preserve the mission and non-goals. "
@@ -265,19 +277,42 @@ def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, con
     }
 
 
-def write_generation(path: Path, result: Dict[str, Any]) -> None:
-    if path.exists():
+def _require_new_output(path: Path) -> None:
+    if path.exists() or path.is_symlink():
         raise ValueError(f"output already exists: {path}")
+
+
+def write_generation(path: Path, result: Dict[str, Any]) -> None:
+    """Publish a complete file exclusively, even if another writer finishes first."""
+    _require_new_output(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(
-        json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    temporary.replace(path)
+    temporary = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    try:
+        with temporary:
+            json.dump(result, temporary, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False)
+            temporary.write("\n")
+        try:
+            os.link(temporary.name, path)
+        except FileExistsError as exc:
+            raise ValueError(f"output already exists: {path}") from exc
+    finally:
+        Path(temporary.name).unlink(missing_ok=True)
 
 
 def cmd_planning_brief(args: Any) -> None:
+    output = Path(args.output).expanduser().absolute()
+    _require_new_output(output)
+    depth = getattr(args, "expert_depth", None)
+    domains = tuple(getattr(args, "expert_domain", ())) if depth != 0 else ()
+    catalog = ()
+    if depth != 0 and getattr(args, "expert_catalog", None):
+        try:
+            with Path(args.expert_catalog).expanduser().open(encoding="utf-8-sig", newline="") as stream:
+                catalog = load_techniques(stream)
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"Invalid expert catalog: {exc}") from exc
+    techniques = planning_techniques(domains, catalog)
+    receipts = []
     mission_path = Path(args.mission).expanduser().resolve()
     mission = json.loads(mission_path.read_text(encoding="utf-8"))
     if not isinstance(mission, dict):
@@ -297,12 +332,18 @@ def cmd_planning_brief(args: Any) -> None:
         plan_scale=args.plan_scale,
         planning_stage=args.planning_stage,
         context=context,
+        expert_depth=depth,
+        techniques=techniques,
+        supporting_domains=domains,
+        max_calls=getattr(args, "max_calls", None),
+        record=receipts.append,
     )
-    output = Path(args.output).expanduser().resolve()
     write_generation(output, result)
     print(json.dumps({
         "ok": True,
         "output": str(output),
+        "receipt": receipts[0],
+        "receipt_id": _fingerprint(receipts[0]),
         "planning_brief_id": result["planning_brief"]["planning_brief_id"],
         "plan_scale": result["planning_brief"]["plan_scale"],
         "planning_stage": result["planning_brief"]["planning_stage"],
