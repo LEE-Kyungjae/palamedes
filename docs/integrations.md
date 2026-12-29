@@ -479,6 +479,24 @@ Pass `diagnostic=True` to module preview and preparation, or
 `diagnostic_reviewed` appears only when the planning prompt passed diagnostic
 review. The host still needs to test the cause and verify recovery.
 
+### Reviewing a second candidate
+
+Use `--expert-full` with `--expert-depth` 2, 3 or 4 on `prompt-preview` and
+`planning-brief` when you need to check both candidates. By default a passing
+first prompt ends review. With this option, the model revises it at `D7` and
+evaluates the revision at `D6b` even when `D6` passed. A candidate must pass
+the evaluation and contain every selected term. Use the revision if it passes,
+or keep the first prompt if only it passed. Two failures stop generation.
+A missing or malformed evaluation leaves the review incomplete.
+
+For a matching request at depth 2 without a shortlist step, full review takes
+six calls. Planning needs eight in total, including the draft and revision.
+The preview includes both rounds in `review_stages` and `calls.minimum`.
+With no matching techniques the review is skipped. Resume with the same
+setting. In Python pass `full=True` to the shared review functions or
+`expert_full=True` to planning. Check `full_reviewed` and `selected_stage`
+in the planning result summary. Model verdicts only assess the prompt.
+
 ### Limiting the number of techniques
 
 `--expert-candidate-limit` caps the number of local matches. The default is
@@ -510,7 +528,7 @@ with a repair. The preview lists the candidates and stages without running them.
 
 Use the same option on `planning-brief` with a positive integer and depth 2–4.
 Omitting the limit or matching at most that many candidates skips the selection
-call. Local matching still returns at most three techniques. In Python, use
+call. Local matching returns at most three techniques by default. In Python, use
 `expert_term_limit` for planning and `term_limit` for the shared review functions.
 A host should return a `D2b` response such as `{"terms": ["Point-in-Time Analysis"]}`.
 Choose one or more distinct candidate names up to the limit, with exact spelling.

@@ -157,12 +157,14 @@ def expert_prompt(request: str, domain: str, techniques: Iterable[Technique], *,
 
 
 def review_shortlist_required(guidance: dict, depth: int, term_limit: Optional[int], *,
-                              diagnostic: bool = False) -> bool:
+                              diagnostic: bool = False, full: bool = False) -> bool:
     """Use the same selection rule for preflight, fresh calls and replay."""
     if type(depth) is not int or depth not in (0, 2, 3, 4):
         raise ValueError("Expected depth 0, 2, 3 or 4")
     if type(diagnostic) is not bool or (diagnostic and not depth):
         raise ValueError("Diagnostic review requires depth 2, 3 or 4 and a boolean flag")
+    if type(full) is not bool or (full and not depth):
+        raise ValueError("Full review requires depth 2, 3 or 4 and a boolean flag")
     if term_limit is None:
         return False
     if type(term_limit) is not int or term_limit < 1 or not depth:
@@ -211,10 +213,10 @@ _DIAGNOSTIC_INSTRUCTIONS = {
 
 def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], dict],
                   *, depth: int, term_limit: Optional[int] = None,
-                  diagnostic: bool = False,
+                  diagnostic: bool = False, full: bool = False,
                   on_validated: Optional[Callable[[str], None]] = None) -> dict:
     """Run independent host calls. Never execute or replace the original request."""
-    narrow = review_shortlist_required(guidance, depth, term_limit, diagnostic=diagnostic)
+    narrow = review_shortlist_required(guidance, depth, term_limit, diagnostic=diagnostic, full=full)
     if not depth or not guidance:
         return {"prompt": request, "stages": {}}
 
@@ -277,6 +279,8 @@ def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], di
         review_record.update(version="expert-review/2", term_limit=term_limit, selected_terms=terms)
     if diagnostic:
         review_record.update(version="expert-review/3", diagnostic=True)
+    if full:
+        review_record.update(version="expert-review/4", full=True)
     rules = {}
     if depth >= 3:
         rules["rules"] = write("D3", "Group actions and checks by target.", meanings=meanings)
@@ -285,6 +289,7 @@ def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], di
                                meanings=meanings, **rules)
     prompt = write("D5", "Write a prompt preserving the request. Connect each exact term to "
                    "a target, action and check. Do not execute.", meanings=meanings, **rules)
+    selected = None
     for review in ("D6", "D6b"):
         missing = [term for term in terms if not re.search(_word_pattern(term), prompt)]
         verdict = call(review, "Check scope, constraints, misuse and bare lists. Return JSON "
@@ -298,12 +303,18 @@ def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], di
         candidate = "D5" if review == "D6" else "D7"
         review_record["candidates"][candidate] = {"missing_terms": missing, "review": review}
         if not issues and not missing:
-            review_record["selected"] = candidate
-            return {"prompt": prompt, "stages": stages, "review": review_record}
-        if review == "D6b":
-            raise ValueError(f"Prompt failed review: {issues}, missing terms: {missing}")
-        prompt = write("D7", "Fix only reported defects. Preserve the original scope and terms.",
-                       meanings=meanings, candidate=prompt, issues=issues, missing=missing)
+            selected = candidate
+        if review == "D6b" or (selected and not full):
+            break
+        revision = ("Write a second candidate. Address reported defects. If the first passed, clarify its "
+                    "observable checks. Preserve the original scope, constraints and exact terms. Do not execute."
+                    if full else "Fix only reported defects. Preserve the original scope and terms.")
+        prompt = write("D7", revision, meanings=meanings, candidate=prompt, issues=issues, missing=missing)
+    if selected is None:
+        # Provider issues may quote private input. They belong in the host's review records.
+        raise ValueError(f"Prompt failed review: {len(issues)} issues, {len(missing)} missing terms")
+    review_record["selected"] = selected
+    return {"prompt": stages[selected]["text"], "stages": stages, "review": review_record}
 
 
 def verify_refinement(guidance: dict, stages: dict, review: dict, prompt: str, *,
@@ -316,7 +327,7 @@ def verify_refinement(guidance: dict, stages: dict, review: dict, prompt: str, *
         raise ValueError("Invalid expert review record")
     replay = refine_prompt(request or "", guidance, lambda stage, inputs: stages.get(stage),
                            depth=review.get("depth"), term_limit=review.get("term_limit"),
-                           diagnostic=review.get("diagnostic", False))
+                           diagnostic=review.get("diagnostic", False), full=review.get("full", False))
     if replay["stages"] != stages or replay["prompt"] != prompt:
         raise ValueError("Expert review stage or selected prompt mismatch")
     expected = replay["review"]

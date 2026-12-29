@@ -23,6 +23,7 @@ def _summary(domain, version, candidates, applied, stages, review):
     return {
         "contract": "palamedes-review-summary/1", "domain": domain, "module_version": version,
         "reviewed": bool(stages), "depth": review.get("depth"), "diagnostic": review.get("diagnostic", False),
+        **({"full": True} if review.get("full") else {}),
         "candidate_terms": list(candidates), "selected_terms": selected,
         "omitted_terms": [term for term in candidates if term not in selected],
         "review_stages": [call["stage"] for call in review.get("calls", ())],

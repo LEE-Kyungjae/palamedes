@@ -14,6 +14,9 @@ _OPTIONS = ("plan_scale", "planning_stage", "expert_depth", "max_calls")
 
 
 def _input_spec(values):
+    if "expert_full" in values:
+        optional = tuple(k for k in ("expert_term_limit", "expert_diagnostic") if k in values)
+        return "palamedes-planning-inputs/4", (*_OPTIONS, *optional, "expert_full")
     if "expert_diagnostic" in values:
         options = (*_OPTIONS, "expert_term_limit") if "expert_term_limit" in values else _OPTIONS
         return "palamedes-planning-inputs/3", (*options, "expert_diagnostic")
@@ -47,6 +50,8 @@ def planning_status(result: dict) -> dict:
     review = result.get("expert_review", {})
     if review.get("diagnostic") is True:
         status["diagnostic_reviewed"] = True
+    if review.get("full") is True:
+        status.update(full_reviewed=True, selected_stage=review["selected"])
     if "selected_terms" in review:
         status["reviewed_terms"] = list(review["selected_terms"])
     return status
@@ -97,12 +102,18 @@ def _check_options(saved, result):
         raise ValueError("Invalid recorded planning diagnostic option")
     if stages and result.get("expert_review", {}).get("diagnostic") is not saved.get("expert_diagnostic"):
         raise ValueError("Planning diagnostic option differs from the review")
+    if "expert_full" in saved and (not depth or saved["expert_full"] is not True):
+        raise ValueError("Invalid recorded planning full review option")
+    if stages and result.get("expert_review", {}).get("full") is not saved.get("expert_full"):
+        raise ValueError("Planning full review option differs from the review")
 
 
 def _check_inputs(result, receipt, mission, context):
     if context is not None and not isinstance(context, str):
         raise ValueError("Expected planning context text")
     if "planning_inputs" not in result:
+        if "full" in result.get("expert_review", {}):
+            raise ValueError("Missing planning inputs for full review")
         if "diagnostic" in result.get("expert_review", {}):
             raise ValueError("Missing planning inputs for diagnostic review")
         if "term_limit" in result.get("expert_review", {}):

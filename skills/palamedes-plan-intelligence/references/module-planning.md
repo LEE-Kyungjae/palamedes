@@ -34,6 +34,8 @@ Use **adaptive-prompt-depth** to decide how much review the task warrants. The C
 
 For recurring failures, `--expert-diagnostic` adds competing causes and falsification tests to depth 2–4. A preview never calls the model. Generating a brief still requires a draft and a revision, even at depth 0. Check `calls.minimum`, `calls.with_repair` and `calls.can_start` before making calls. The limit covers the entire run, including reused review steps. Confirm model use, data sharing and budget are within the request. For a preview-only request, stop here or after the next offline preview.
 
+Use `--expert-full` with depth 2–4 only when the user wants both rounds. With matching techniques, `D7` and `D6b` then count toward the minimum even if the first candidate passes. Repeat the setting on resume. Check `selected_stage` for the accepted revision (`D7`) or the retained first candidate (`D5`). Verify the resulting plan separately.
+
 ## Preview a comparison and a storage check together
 
 Use this example only when both source domains and the calculation may be shared. Adapt the versions, limits and planning stage to the task. Check the flags with `--help`. On the producing hosts, obtain the following artifacts.

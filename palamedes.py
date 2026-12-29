@@ -3778,6 +3778,8 @@ def _add_prompt_options(parser: argparse.ArgumentParser) -> None:
                         help="Use local techniques by default, 0 to disable, or 2–4 for model review.")
     parser.add_argument("--expert-diagnostic", action="store_true",
                         help="At depth 2–4, check competing causes, falsification and recovery.")
+    parser.add_argument("--expert-full", action="store_true",
+                        help="At depth 2–4, revise and recheck even when the first prompt passes.")
     parser.add_argument("--expert-candidate-limit", type=int, default=DEFAULT_CANDIDATE_LIMIT,
                         help="Maximum local matches before optional model review (default: %(default)s).")
     parser.add_argument("--expert-term-limit", type=int,
