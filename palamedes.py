@@ -3780,6 +3780,7 @@ def _add_prompt_options(parser: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     from palamedes_chat import provider_names
+    from palamedes_sdk.quant_cli import add_quant_commands
 
     available_providers = provider_names(include_aliases=True)
     p = argparse.ArgumentParser(description="Palamedes local planning and mission intelligence")
@@ -3795,6 +3796,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--name", type=str, default="")
     s.add_argument("--json", action="store_true")
     s.set_defaults(func=cmd_workspace)
+
+    add_quant_commands(sub)
 
     s = sub.add_parser("chat", help="Start an interactive AI-backed Palamedes session.")
     s.add_argument(
@@ -3832,6 +3835,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("planning-verify", help="Recheck a planning result and receipt chain offline.")
     s.add_argument("--generation", required=True, help="Saved planning generation JSON.")
+    s.add_argument("--evidence", action="append",
+                   help="Check the original observations in order. Repeat for multiple files.")
     s.add_argument("--receipt", required=True, help="JSON summary printed by planning-brief.")
     s.add_argument("--mission", help="Check the original mission record too.")
     s.add_argument("--context-file", help="Recheck the original planning context and input fingerprint.")
@@ -3847,7 +3852,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--plan-scale", choices=("auto", "decision", "feature", "content", "service", "platform"), default="auto")
     s.add_argument("--planning-stage", choices=("direction", "concept", "approval", "delivery"), default="approval")
     _add_prompt_options(s)
-    s.add_argument("--evidence", help="Local module outcome with a verified observation and parent receipts.")
+    s.add_argument("--evidence", action="append",
+                   help="Verified observation, observation set or module outcome. Repeat for multiple sources.")
     s.add_argument("--max-calls", type=int, help="Limit model calls across refinement and both planning steps.")
     s.add_argument("--review-checkpoints", help="Save validated review stages in a new private directory.")
     s.add_argument("--resume-review", help="Continue from a saved planning review checkpoint file.")

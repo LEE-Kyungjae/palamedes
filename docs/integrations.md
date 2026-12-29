@@ -353,6 +353,128 @@ out-of-scope grant stops conversion. Results produced with this checker stay
 local and cannot be exported with `export_observation`. For other policy formats
 the host remains responsible for checking use and disclosure.
 
+### Comparing two observations
+
+The [Quant comparison module](../palamedes_sdk/quant_research.py) accepts the
+investment host's complete revision history for one metric and subject. In a host
+with an `InvestmentLedger`, supply a `resolve(evidence_id)` function that returns
+the original pair `(quant_outcome, collection_receipt)`. The dates below match
+the [synthetic integration test](../tests/integration_quant_research.py).
+
+```python
+from palamedes_sdk.quant_research import (
+    compare_quant_observations, comparison_observations, metric_samples_from_ledger,
+    verify_quant_comparison,
+)
+
+query = dict(metric="stock", subject="COPPER", baseline_at="2026-01-01T00:00:00Z",
+             current_at="2026-01-02T00:00:00Z", cutoff="2026-01-03T00:00:00Z")
+samples = metric_samples_from_ledger(ledger, resolve, **query)
+receipts = []
+result = compare_quant_observations(samples, record=receipts.append, **query)
+verify_quant_comparison(result, samples, **query)
+```
+
+The ledger reader checks the snapshot and both registration times. For a host
+without a ledger, pass a sequence of `MetricSample(point.to_dict(), quant_outcome,
+collection_receipt)` directly. Supply every revision for both dates. A latest-only
+query can hide the earlier value that was actually available.
+
+Each selected revision must have been published and collected by the cutoff.
+The two measurements must share a source, unit and currency. `result.output`
+contains both observations and the signed difference (current minus baseline)
+as a decimal string in the source unit. `result.receipt` records the two evidence
+IDs separately. The comparison cannot be exported as a direct observation.
+It describes the supplied history and cannot establish that the source is complete.
+
+Supply timestamps with a time zone, such as `2026-01-03T09:00:00+09:00`.
+At that cutoff, a revision received at `2026-01-03T00:00:00Z` is eligible.
+One received at `2026-01-03T00:00:00.000000001Z` is still in the future.
+Palamedes compares all supplied fractional digits. It cannot recover digits
+that the host rounded or dropped before recording the timestamp.
+
+### Replay a comparison from a local file
+
+The investment host can save the eligible revisions and the query together.
+Use the same `samples` and `query` as above. Prepare a fresh input from the original
+history for each cutoff. Keep this file on the host because it can contain storage
+locations and source metadata.
+
+```python
+from pathlib import Path
+from palamedes_sdk.local_files import write_new_json
+from palamedes_sdk.quant_research import quant_comparison_input
+
+write_new_json(Path("input.json"), quant_comparison_input(samples, **query))
+```
+
+```sh
+palamedes quant-compare --input input.json --output report.json
+palamedes quant-verify --input input.json --report report.json
+```
+
+The first command prints the measurements and saves the comparison with its
+receipt. The second recomputes it without a model, database or file reader for
+the original captures. It checks consistency with this input. The host must
+establish who supplied it and whether the history is complete.
+
+If both source statements may be shared, export them to a new file. The last
+command below checks a saved copy against the same calculation.
+
+```sh
+palamedes quant-verify --input input.json --report report.json --export-evidence pair.json
+palamedes quant-verify --input input.json --report report.json --evidence pair.json
+```
+
+Pass only `pair.json` to `planning-brief --evidence`. To check an existing plan,
+run `planning-verify` with its generation, receipt and `--evidence pair.json`.
+The planner checks the source receipts in order. Different cutoffs can select
+the same pair, so keep the Quant input and report to verify the cutoff.
+All output paths must be new. Duplicate JSON keys are rejected.
+
+### Citing several sources in a plan
+
+`comparison_observations` replays the comparison with the same cutoff and history.
+It returns the original claims for the baseline and current values in that order.
+Use the `result`, `samples` and `query` above only if you can share both claims.
+
+```python
+from pathlib import Path
+from palamedes_sdk.local_files import write_new_json
+
+pair = comparison_observations(result, samples, **query)
+write_new_json(Path("observations.json"), pair.to_dict())
+```
+
+Pass `evidence=pair` to `generate_planning_brief` or use `--evidence observations.json`
+with the CLI. For separate observations, use `--evidence baseline.json --evidence current.json`.
+The planner must cite each statement verbatim in its own `observed` item with just its
+evidence ID. The packet omits the difference and any interpretation. Planning accepts
+up to 24 observations with up to 1,600 characters each for the ID and statement.
+The projected list must fit in 96,000 bytes of compact UTF-8 JSON.
+
+Modules that accept an `ObservationSet` declare `consumes_observation_set=True`.
+Save `pair.receipts()` as `parents` alongside the consumer receipt. Shared ancestors
+appear once. A `palamedes-module/2` receipt binds the statements in `parent_ids` order.
+A single source still uses `parent_id`. Planning replay checks the citations against
+the receipts. To check the cutoff and arithmetic, run `verify_quant_comparison`
+with the original history.
+
+### Sharing module receipts
+
+An observation carries its receipt and the entire chain of parent receipts.
+Keep host notes, provider responses and storage paths in a separate local record
+keyed by `receipt_id`. An extra field on any receipt stops the handoff. Use the
+original receipt emitted by the module when replaying a run.
+
+Both receipt versions require a list of technique names in `terms`. This list
+may be empty. The review checks the selection against its original guidance.
+A projected observation requires both `observation_fields`
+and `observation_id`. Optional `input_checks` contain check names only.
+Keep the original 64-character lowercase hexadecimal fingerprints, including
+`module_prompt_id` when present. The host must still verify the producer and
+approve the contents of identifiers, labels and claims for sharing.
+
 ## Custom cognition providers
 
 Provider selection is registry-based. A host can add a provider without

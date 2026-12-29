@@ -17,6 +17,7 @@ from palamedes_planning_brief import generate_planning_brief, write_generation
 from palamedes_sdk.expert_domains import PLANNING
 from palamedes_sdk.expert_prompt import expert_prompt, load_techniques, refine_prompt
 from test_expert_prompt import RecordingProvider
+from test_observation_set import cite_all, example_set
 from test_palamedes_planning_brief import direction_brief
 from test_planning_evidence import cite, local_observation
 
@@ -178,6 +179,77 @@ class ExpertCliTests(unittest.TestCase):
         output["planning_brief"]["outcome"] = "modified"
         self.output.write_text(json.dumps(output), encoding="utf-8")
         self.assertIn("upstream", self.verify_saved(summary, success=False))
+        self.assertEqual(len(self.calls), 2)
+
+    def test_quant_input_through_planning_and_independent_evidence_replay(self):
+        from palamedes_sdk.modules import ObservationSet
+        from test_quant_handoff import cli, inventory, request
+
+        host = inventory()
+        pair = self.root / "observations.json"
+        source, comparison = self.root / "private.json", self.root / "comparison.json"
+        write_generation(source, request(host))
+        result = cli(self.root, "quant-compare", "--input", source, "--output", comparison)
+        self.assertEqual(result["difference"], "5")
+        cli(self.root, "quant-verify", "--input", source, "--report", comparison, "--export-evidence", pair)
+        saved = json.loads(pair.read_text(encoding="utf-8"))
+        observations = ObservationSet.from_dict(saved).checked_observations("quant")
+        cite_all(self.responses[-1], observations)
+        summary = self.cli("--evidence", str(pair), "--expert-domain", "quant")
+        self.assertEqual(summary["receipt"]["terms"], ["Point-in-Time Analysis"])
+        for payload in self.calls:
+            self.assertEqual(payload["source_observations"], observations)
+            for private in ("storage_uri", "difference", host.late.point["evidence_id"]):
+                self.assertNotIn(private, json.dumps(payload))
+
+        receipt = self.root / "summary.json"
+        write_generation(receipt, summary)
+        verify = ["planning-verify", "--generation", self.output, "--receipt", receipt, "--mission", self.mission]
+        checked = cli(self.root, *verify, "--evidence", pair)
+        self.assertTrue(checked["evidence_checked"])
+        self.assertEqual(checked["domains"], ["collection", "quant", "collection", "quant", "planning"])
+        self.assertFalse(checked["execution_authority_issued"])
+        first, second = self.root / "first.json", self.root / "second.json"
+        for path, item in zip((first, second), saved["observations"]):
+            write_generation(path, item)
+        self.assertTrue(cli(self.root, *verify, "--evidence", first, "--evidence", second)["evidence_checked"])
+        cli(self.root, *verify, "--evidence", second, "--evidence", first, success=False)
+        cli(self.root, *verify, "--evidence", second, success=False)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_repeated_sources_and_offline_verification_with_shared_ancestors(self):
+        pair = example_set()
+        options = []
+        for i, source in enumerate(pair.observations):
+            path = self.root / f"source-{i}.json"
+            path.write_text(json.dumps(source.to_dict()), encoding="utf-8")
+            options.extend(["--evidence", str(path)])
+        cite_all(self.responses[-1], pair.checked_observations())
+        summary = self.cli(*options)
+        self.assertEqual(summary["parents"], pair.receipts())
+        self.assertEqual(self.verify_saved(summary)["domains"], ["inventory"] * 3 + ["planning"])
+        for payload in self.calls:
+            self.assertEqual(payload["source_observations"], pair.checked_observations())
+            self.assertNotIn("original-path", str(payload))
+        self.assertIn("chain", self.verify_saved(dict(summary, parents=pair.receipts()[1:]), success=False))
+        self.assertEqual(len(self.calls), 2)
+
+    def test_observation_set_file_rejects_incomplete_or_duplicate_input_before_calls(self):
+        pair = example_set()
+        path = self.root / "pair.json"
+        args = ["--evidence", str(path)]
+        packet = pair.to_dict()
+        for bad in (dict(packet, observations=packet["observations"][:1]), dict(packet, contract="unknown"),
+                    dict(packet, output={}), dict(packet, observation={})):
+            path.write_text(json.dumps(bad), encoding="utf-8")
+            self.cli(*args, success=False)
+        path.write_text(json.dumps(packet), encoding="utf-8")
+        self.assertIn("Duplicate", self.cli(*args, *args, success=False))
+        self.assertFalse(self.calls)
+        self.assertFalse(self.output.exists())
+        cite_all(self.responses[-1], pair.checked_observations())
+        summary = self.cli(*args)
+        self.assertTrue(self.verify_saved(summary)["valid"])
         self.assertEqual(len(self.calls), 2)
 
     def test_missing_or_altered_observation_stops_before_provider(self):
