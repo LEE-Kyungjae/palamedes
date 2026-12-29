@@ -1,24 +1,32 @@
 """Starter profiles. Hosts can supply their own techniques without changing the core."""
 
-from .expert_prompt import Technique
+from .expert_prompt import SelectionContext, Technique
+
+
+_GATE = Technique(
+    "planning", "Decision Gate", "의사결정|승인 조건|중단 조건|go/no-go|stop condition",
+    "Define the decision, evidence required and outcomes for both branches.",
+    "Check that failure can stop or revise the plan before commitment.",
+    "palamedes_mission/_17_scale_adaptive_plan.py#decision_gates",
+)
+_PROBE = Technique(
+    "planning", "Validation Probe", "가설|불확실성|검증 계획|assumption|hypothesis|hypotheses|test whether",
+    "Separate observations from assumptions and propose a probe for each unknown.",
+    "Check that each probe can disconfirm its assumption.",
+    "palamedes_mission/_17_scale_adaptive_plan.py#knowledge_ledger",
+)
 
 PLANNING = (
     Technique("planning", "Interface Contract", "연결 모듈|모듈 연결|모듈 계약|module interface",
               "Define the inputs, outputs, authority and evidence each module owns.",
               "Replay a successful handoff and reject a failed or incompatible upstream result.",
               "palamedes_sdk/modules.py#run_module"),
-    Technique("planning", "Decision Gate", "의사결정|승인 조건|중단 조건|go/no-go",
-              "Define the decision, evidence required and outcomes for both branches.",
-              "Check that failure can stop or revise the plan before commitment.",
-              "palamedes_planning_brief.py#decision_gates"),
-    Technique("planning", "Validation Probe", "가설|불확실성|검증 계획|assumption|hypothesis",
-              "Separate observations from assumptions and propose a probe for each unknown.",
-              "Check that each probe can disconfirm its assumption.",
-              "palamedes_planning_brief.py#knowledge_ledger"),
-    Technique("planning", "Dependency Mapping", "의존성|선행 조건|dependencies",
+    _GATE,
+    _PROBE,
+    Technique("planning", "Dependency Mapping", "의존성|선행 조건|dependencies|dependency|prerequisite|prerequisites",
               "Map each requirement to a provider or an external dependency.",
               "Identify unresolved requirements before scheduling dependent phases.",
-              "palamedes_planning_brief.py#components"),
+              "palamedes_mission/_17_scale_adaptive_plan.py#components"),
 )
 
 QUANT = (
@@ -48,3 +56,26 @@ def planning_techniques(domains=(), catalog=()):
     """Combine built-ins with only the catalog domains explicitly selected by the host."""
     allowed = {"planning", *domains}
     return tuple(item for item in (*PLANNING, *QUANT, *COLLECTION, *catalog) if item.domain in allowed)
+
+
+def planning_selection(mission: dict) -> SelectionContext:
+    """Recognize paired fields in selected missions and chat handoffs without scanning evidence."""
+    def text(value):
+        return isinstance(value, str) and bool(value.strip())
+
+    def restrictions(key):
+        value = mission.get(key)
+        if isinstance(value, (list, tuple)):
+            return tuple(v for v in value if text(v))
+        return (value,) if text(value) else ()
+
+    matches = []
+    if text(mission.get("consequential_choice")) and text(mission.get("success_signal")):
+        matches.append((_GATE, ("consequential_choice", "success_signal")))
+    if text(mission.get("next_probe")):
+        for key in ("falsifiers", "hypotheses"):
+            values = mission.get(key)
+            if isinstance(values, (list, tuple)) and values and all(map(text, values)):
+                matches.append((_PROBE, ("next_probe", key)))
+                break
+    return SelectionContext(tuple(matches), restrictions("non_goals"), restrictions("constraints"))

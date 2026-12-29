@@ -9,7 +9,7 @@ from typing import Callable, Optional, Union
 
 from palamedes_observe import fingerprint
 
-from .expert_prompt import Technique, _normalized, expert_prompt
+from .expert_prompt import SelectionContext, Technique, _normalized, expert_prompt
 
 
 CONTRACT = "palamedes-module/1"
@@ -187,7 +187,8 @@ class Outcome:
 
 def run_module(module: Module, request: str, inputs: dict, *,
                record: Callable[[dict], None], enabled: bool = True,
-               parent: Optional[Union[Outcome, Observation]] = None) -> Outcome:
+               parent: Optional[Union[Outcome, Observation]] = None,
+               selection: SelectionContext = SelectionContext()) -> Outcome:
     """Only publish a verified result after the host accepts its receipt."""
     if not callable(record):
         raise TypeError("A receipt recorder is required")
@@ -219,7 +220,7 @@ def run_module(module: Module, request: str, inputs: dict, *,
             if verdict is not None and verdict is not True:
                 raise ValueError("Module input rejected")
         guidance = expert_prompt(request, module.domain, module.techniques, enabled=enabled,
-                                 supporting_domains=module.supporting_domains)
+                                 supporting_domains=module.supporting_domains, selection=selection)
         receipt["terms"] = [item["term"] for item in guidance.get("techniques", [])]
         receipt["guidance_id"] = fingerprint(guidance)
         phase = "execute"

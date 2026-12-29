@@ -34,6 +34,15 @@ class Technique:
             raise ValueError("Empty technique cue")
 
 
+@dataclass(frozen=True)
+class SelectionContext:
+    """A host identifies applicable techniques by field name, never by copying field values."""
+
+    field_matches: tuple[tuple[Technique, tuple[str, ...]], ...] = ()
+    non_goals: tuple[str, ...] = ()
+    constraints: tuple[str, ...] = ()
+
+
 def load_techniques(stream: TextIO) -> tuple[Technique, ...]:
     """Read an expert-terminology TSV supplied by the host."""
     reader = csv.DictReader(stream, delimiter="\t")
@@ -59,19 +68,22 @@ _SKIP = re.compile(
     r"용어\s*보강(?:은|을|도)?\s*(?:끄|꺼|없이|하지\s*(?:마|말)|금지|생략|중지|비활성)"
     r"|\b(?:disable|skip|without|no)\s+(?:expert\s+)?(?:terminology|prompt enrichment)\b"
     r"|\b(?:do not|don't)\s+(?:add|use|enhance)\s+(?:expert\s+)?terminology\b"
-    r"|^(?:잠만잠만|그만해|멈춰|중지해|stop here|cancel this)(?=$|[.,!?\s])"
+    r"|^(?:잠만잠만|(?:그만해|멈춰|중지해|중단해)(?:\s*줘)?|stop here|cancel this)(?=$|[.,!?\s])"
+    r"|^(?:중지|중단|취소|그만|stop|cancel)[.!?]*$"
 )
 _READ_ONLY = re.compile(
-    r"(?:원문\s*그대로|보여\s*줘(?:봐)?|열어\s*줘|(?:번역|재생|저장|설치|조회|전달)(?:만)?\s*(?:해\s*줘|해)?)[.!?]*$"
+    r"(?:원문\s*그대로|보여\s*줘(?:봐)?|열어\s*줘|(?:번역|재생|저장|설치|조회|전달|확인|표시)(?:만)?\s*(?:해\s*줘|해)?)[.!?]*$"
     r"|^(?:please\s+)?(?:(?:just|only)\s+)?(?:show|display|open|play|translate|save|install|list)\b"
 )
+# In a display request, distinguish an action from the name of a prior review.
 _WORK = re.compile(
-    r"구현|검토|개선|수정|리팩터링|설계|진단|분석|검증|비교|작성|줄이|고쳐"
-    r"|\b(?:implement|review|improve|update|fix|design|diagnose|analyze|verify|compare|write)\b"
+    r"(?:구현|검토|개선|수정|리팩터링|설계|진단|분석|검증|비교|작성)(?:을|를)?\s*(?:하|해|한\s*(?:뒤|다음)|후)|줄이|고쳐"
+    r"|(?:^|\b(?:and|then|also|but)\s+|[,.]\s*)(?:implement|review|improve|update|fix|design|diagnose|"
+    r"analyze|verify|validate|compare|write)\b"
 )
 _EXCLUDE = re.compile(
-    r"\s*(?:은|는|을|를|만)?\s*(?:유지|그대로|제외|말고|건드리지|바꾸지|빼고|"
-    r"(?:변경|추가|적용|수정|사용)하지\s*(?:마|말|않))"
+    r"\s*(?:은|는|을|를|만)?\s*(?:유지|그대로|제외|말고|건드리지|바꾸지|빼고|놔두|놔둬|"
+    r"(?:변경|추가|적용|수정|사용|검증|검토)(?:은|는|을|를)?\s*하지\s*(?:마|말|않))"
 )
 _EXCLUDE_PREFIX = re.compile(
     r"\b(?:exclude|skip|without|keep|preserve|no|(?:do not|don't) (?:use|modify|change))"
@@ -89,39 +101,70 @@ def _word_pattern(literal: str, *, flexible_spacing: bool = False) -> str:
 
 
 def _score(text: str, item: Technique) -> int:
+    """A negative score vetoes a field match even without a positive text match."""
     score = 0
     for cue in map(_normalized, [item.term, *item.cues.split("|")]):
+        if len(cue) <= score:
+            continue
         for match in re.finditer(_word_pattern(cue, flexible_spacing=True), text):
-            if _EXCLUDE.match(text, match.end()) or _EXCLUDE_PREFIX.search(text[:match.start()]):
+            start = match.start()
+            # The skill's Korean socket cue also matches the end of "웹소켓".
+            if (cue.startswith("소켓") and item.term == "Unix Domain Socket"
+                    and text.endswith(("웹", "웹 ", "web", "web "), 0, start)):
                 continue
-            score = max(score, len(cue))
+            # Normalized prefixes contain one verb and up to two modifiers.
+            if _EXCLUDE.match(text, match.end()) or _EXCLUDE_PREFIX.search(text, max(0, start - 64), start):
+                if not score:
+                    score = -1
+                continue
+            score = len(cue)
+            break
     return score
 
 
+def _advice(item, fields):
+    result = {key: getattr(item, key) for key in ("domain", "term", "action", "check", "source")}
+    if item in fields:
+        result["source_fields"] = list(fields[item])
+    return result
+
+
 def expert_prompt(request: str, domain: str, techniques: Iterable[Technique], *,
-                  enabled: bool = True, supporting_domains: tuple[str, ...] = ()) -> dict:
+                  enabled: bool = True, supporting_domains: tuple[str, ...] = (),
+                  selection: SelectionContext = SelectionContext()) -> dict:
     """Return advisory context only. The caller retains the original request."""
     text = _normalized(request)
-    if not enabled or _SKIP.search(text) or (_READ_ONLY.search(text) and not _WORK.search(text)):
+    if (not enabled or not text or _SKIP.search(text)
+            or (_READ_ONLY.search(text) and not _WORK.search(text))):
         return {}
+    constraints = tuple(map(_normalized, selection.constraints))
+    if any(_SKIP.search(rule) for rule in constraints):
+        return {}
+    non_goals = tuple(map(_normalized, selection.non_goals))
+    fields = dict(selection.field_matches)
     allowed = {domain, *supporting_domains}
-    matches = [(item, _score(text, item)) for item in techniques if item.domain in allowed]
+    matches = []
+    for item in techniques:
+        if item.domain not in allowed:
+            continue
+        score = _score(text, item)
+        if score < 0 or (not score and item not in fields):
+            continue
+        if any(_score(goal, item) for goal in non_goals) or any(_score(rule, item) < 0 for rule in constraints):
+            continue
+        matches.append((item, score))
     # Keep one relevant technique per requested domain before filling the three slots.
     first, rest, seen = [], [], set()
-    for item, score in sorted(matches, key=lambda pair: -pair[1]):
-        if score:
-            (rest if item.domain in seen else first).append(item)
-            seen.add(item.domain)
+    for item, _ in sorted(matches, key=lambda pair: -pair[1]):
+        (rest if item.domain in seen else first).append(item)
+        seen.add(item.domain)
     selected = (first + rest)[:3]
     if not selected:
         return {}
     return {
         "version": "expert-prompt/1",
         "domain": domain,
-        "techniques": [
-            {key: getattr(item, key) for key in ("domain", "term", "action", "check", "source")}
-            for item in selected
-        ],
+        "techniques": [_advice(item, fields) for item in selected],
         "instruction": (
             "Apply relevant actions to the requested target and specify observable checks. "
             "Preserve the original constraints. Treat techniques as guidance only. "

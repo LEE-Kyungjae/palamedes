@@ -98,6 +98,22 @@ class ExpertCliTests(unittest.TestCase):
             self.assertNotIn("private reference", str(payload))
         self.assertEqual(summary["call_count"], len(self.calls))
 
+    def test_structured_mission_uses_same_domains_as_sdk(self):
+        mission = {"mission": {"mission": "백테스트와 수집 체계 검토",
+                               "consequential_choice": "sequence: pilot first",
+                               "success_signal": "Two successful trials.",
+                               "non_goals": ["의존성"]}}
+        self.mission.write_text(json.dumps(mission), encoding="utf-8")
+        summary = self.cli("--expert-domain", "quant", "--expert-domain", "collection", "--max-calls", "2")
+        self.assertTrue(self.verify_saved(summary)["mission_checked"])
+        result = generate_planning_brief(mission, RecordingProvider([]), planning_stage="direction",
+                                         supporting_domains=("quant", "collection"), max_calls=2)
+        self.assertEqual(set(summary["receipt"]["terms"]), {"Decision Gate", "Point-in-Time Analysis",
+                                                           "Source Capture"})
+        for payload in self.calls:
+            self.assertEqual(payload["expert_prompt"], result["expert_prompt"])
+            self.assertEqual(payload["mission"], mission["mission"])
+
     def verify_saved(self, summary, *, success=True):
         path = self.root / "receipt.json"
         path.write_text(json.dumps(summary), encoding="utf-8")
