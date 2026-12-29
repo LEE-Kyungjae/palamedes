@@ -85,6 +85,36 @@ class ExpertCliTests(unittest.TestCase):
         self.assertNotIn("Traceback", response.stderr)
         return response.stderr
 
+    def test_diagnostic_review_and_replay(self):
+        from test_quant_handoff import cli
+
+        term = "Point-in-Time Analysis"
+        self.mission.write_text(json.dumps({"mission": "백테스트 결과가 달라진 원인을 검증해"}), encoding="utf-8")
+        args = ("--expert-depth", "2", "--expert-diagnostic", "--expert-domain", "quant")
+        preview = cli(self.root, "prompt-preview", "--mission", self.mission, *args)
+        self.assertTrue(preview["diagnostic"])
+        self.assertEqual(preview["calls"]["with_repair"], 8)
+        self.assertIn("depth", self.cli("--expert-diagnostic", success=False))
+        self.assertIn("depth", self.cli("--expert-diagnostic", "--expert-depth", "0", success=False))
+        self.assertFalse(self.calls)
+        self.responses[:0] = [
+            {"text": "Check for a late revision or a later first capture."},
+            {term: "Compare publication and collection times with the cutoff."},
+            {"text": f"Use {term}. A late revision explains the difference."},
+            {"pass": False, "issues": ["Unsupported cause. Compare with a fixed capture."]},
+            {"text": f"Use {term} to replay a fixed capture. If it still differs, test for another cause."},
+            {"pass": True, "issues": []},
+        ]
+        summary = self.cli(*args, "--max-calls", "8")
+        self.assertTrue(summary["diagnostic_reviewed"])
+        self.assertIn("unsupported causes", self.calls[3]["instruction"])
+        self.assertEqual(self.calls[3]["instruction"], self.calls[5]["instruction"])
+        self.assertEqual(self.calls[4]["issues"], ["Unsupported cause. Compare with a fixed capture."])
+        for call in self.calls[-2:]:
+            self.assertIn("replay a fixed capture", call["expert_prompt"]["reviewed_prompt"])
+        self.assertTrue(self.verify_saved(summary)["diagnostic_reviewed"])
+        self.assertEqual(len(self.calls), 8)
+
     def test_shortlist_budget_checkpoint_and_verified_candidates(self):
         steps = self.root / "steps"
         args = ("--expert-domain", "verification", "--expert-domain", "quant", "--expert-depth", "2",

@@ -237,7 +237,7 @@ def _planning_options(expert_depth, supporting_domains, techniques):
 def preview_planning_prompt(
     mission_record: dict, *, expert_depth: Optional[int] = None, max_calls: Optional[int] = None,
     techniques: Optional[tuple[Technique, ...]] = None, supporting_domains: tuple[str, ...] = (),
-    expert_term_limit: Optional[int] = None,
+    expert_term_limit: Optional[int] = None, expert_diagnostic: bool = False,
 ) -> dict:
     """Preview technique selection and the total call budget for a fresh planning run."""
     if not isinstance(mission_record, dict) or not mission_record:
@@ -247,6 +247,7 @@ def preview_planning_prompt(
     return preview_module_prompt(
         profile, _mission_request(mission), depth=expert_depth, reserved_calls=2,
         max_calls=max_calls, selection=planning_selection(mission), term_limit=expert_term_limit,
+        diagnostic=expert_diagnostic,
     )
 
 
@@ -259,6 +260,7 @@ def generate_planning_brief(
     context: str = "",
     expert_depth: Optional[int] = None,
     expert_term_limit: Optional[int] = None,
+    expert_diagnostic: bool = False,
     review_checkpoint: Optional[Callable[[dict], None]] = None,
     resume_review: Optional[dict] = None,
     assess: Optional[Callable[[dict, str], dict]] = None,
@@ -299,6 +301,8 @@ def generate_planning_brief(
                   context=context, expert_depth=expert_depth, max_calls=max_calls)
     if expert_term_limit is not None:
         inputs["expert_term_limit"] = expert_term_limit
+    if expert_diagnostic is not False:
+        inputs["expert_diagnostic"] = expert_diagnostic
     techniques, supporting_domains = _planning_options(expert_depth, supporting_domains, techniques)
     module = Module("planning", "2", techniques, execute, verify, supporting_domains=supporting_domains,
                     consumes_observation=evidence is not None and not isinstance(evidence, ObservationSet),
@@ -310,7 +314,7 @@ def generate_planning_brief(
 
 def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, context,
                     expert_depth, guidance, max_calls, upstream=None, review_checkpoint=None, resume_review=None,
-                    expert_term_limit=None):
+                    expert_term_limit=None, expert_diagnostic=False):
     if plan_scale not in PLAN_SCALES:
         raise ValueError(f"unsupported plan scale: {plan_scale}")
     if planning_stage not in PLAN_STAGES:
@@ -349,7 +353,7 @@ def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, con
     refinement = run_prompt_review(
         json.dumps(mission, ensure_ascii=False, sort_keys=True), guidance, invoke,
         depth=0 if expert_depth is None else expert_depth, max_calls=max_calls, reserved_calls=2,
-        scope=scope, resume=state, term_limit=expert_term_limit,
+        scope=scope, resume=state, term_limit=expert_term_limit, diagnostic=expert_diagnostic,
         checkpoint=save_review if review_checkpoint is not None else None,
     )
     stages, review = refinement["stages"], refinement.get("review")
@@ -599,7 +603,8 @@ def _review_writer(directory, output):
 
 def _expert_options(args, domain):
     depth = getattr(args, "expert_depth", None)
-    review_shortlist_required({}, 0 if depth is None else depth, getattr(args, "expert_term_limit", None))
+    review_shortlist_required({}, 0 if depth is None else depth, getattr(args, "expert_term_limit", None),
+                              diagnostic=getattr(args, "expert_diagnostic", False))
     if depth == 0:
         return depth, (), ()
     domains = tuple(getattr(args, "expert_domain", ()))
@@ -622,10 +627,12 @@ def cmd_prompt_preview(args: Any) -> None:
         raise ValueError("Use --mission for planning and --request-file for other modules")
     depth, domains, techniques = _expert_options(args, args.module)
     term_limit = getattr(args, "expert_term_limit", None)
+    diagnostic = getattr(args, "expert_diagnostic", False)
     if args.module == "planning":
         result = preview_planning_prompt(
             _read_object(args.mission), expert_depth=depth, max_calls=args.max_calls,
             techniques=techniques, supporting_domains=domains, expert_term_limit=term_limit,
+            expert_diagnostic=diagnostic,
         )
     else:
         try:
@@ -634,7 +641,7 @@ def cmd_prompt_preview(args: Any) -> None:
             raise ValueError(f"Cannot read request file: {exc}") from exc
         result = preview_module_prompt(
             PromptProfile(args.module, techniques, domains), request, depth=depth, max_calls=args.max_calls,
-            term_limit=term_limit,
+            term_limit=term_limit, diagnostic=diagnostic,
         )
     print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
 
@@ -727,6 +734,7 @@ def cmd_planning_brief(args: Any) -> None:
         context=context,
         expert_depth=depth,
         expert_term_limit=getattr(args, "expert_term_limit", None),
+        expert_diagnostic=getattr(args, "expert_diagnostic", False),
         techniques=techniques,
         supporting_domains=domains,
         max_calls=getattr(args, "max_calls", None),

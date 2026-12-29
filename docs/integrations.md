@@ -322,6 +322,29 @@ The host decides which records the caller may read. The report checks the
 recorded classification and score for consistency. It does not establish that
 the original outcome label is correct or the sample is representative.
 
+### Reviewing a recurring failure
+
+For duplicate deliveries, a diagnostic review can ask how to distinguish a retry
+from a corrected record. Preview the stages and budget without calling a model.
+
+```bash
+printf '%s\n' 'Investigate duplicate ingestion after a retry' |
+  python3 -m palamedes prompt-preview --module collection --request-file /dev/stdin \
+    --expert-depth 3 --expert-diagnostic
+```
+
+Use `--expert-diagnostic` with depth 2, 3 or 4 on `planning-brief` as well.
+The reviewer separates observations from hypotheses and asks for controls and
+tests that could disprove each cause. For change requests, it distinguishes a
+workaround from recovery and checks rollback and regression coverage. This
+uses the same call budget as an ordinary review at that depth. A request
+without matching techniques skips review.
+
+Pass `diagnostic=True` to module preview and preparation, or
+`expert_diagnostic=True` to planning. Resume with the same setting.
+`diagnostic_reviewed` appears only when the planning prompt passed diagnostic
+review. The host still needs to test the cause and verify recovery.
+
 ### Limiting the number of techniques
 
 Add `--expert-term-limit 1` to the first preview example to select one of the

@@ -26,8 +26,8 @@ class ReviewBudget:
     with_repair: int
 
 
-def _review_stages(guidance, depth, term_limit):
-    narrow = review_shortlist_required(guidance, depth, term_limit)
+def _review_stages(guidance, depth, term_limit, diagnostic=False):
+    narrow = review_shortlist_required(guidance, depth, term_limit, diagnostic=diagnostic)
     if not guidance or not depth:
         return [], []
     preparation = [f"D{i}" for i in range(1, depth + 1)]
@@ -37,8 +37,8 @@ def _review_stages(guidance, depth, term_limit):
 
 
 def review_call_budget(guidance: dict, *, depth: int, reserved_calls: int = 0,
-                       term_limit: Optional[int] = None) -> ReviewBudget:
-    stages, repair = _review_stages(guidance, depth, term_limit)
+                       term_limit: Optional[int] = None, diagnostic: bool = False) -> ReviewBudget:
+    stages, repair = _review_stages(guidance, depth, term_limit, diagnostic)
     if type(reserved_calls) is not int or reserved_calls < 0:
         raise ValueError("Expected a nonnegative number of reserved calls")
     minimum = len(stages) + reserved_calls
@@ -73,6 +73,7 @@ def _restore(resume, binding_id, limit):
 def run_prompt_review(
     request: str, guidance: dict, invoke: Callable[[str, dict], dict], *,
     depth: int, max_calls: Optional[int] = None, reserved_calls: int = 0, term_limit: Optional[int] = None,
+    diagnostic: bool = False,
     checkpoint: Optional[Callable[[dict], None]] = None, resume: Optional[dict] = None,
     scope: Optional[dict] = None,
 ) -> dict:
@@ -81,7 +82,8 @@ def run_prompt_review(
     The cap counts completed stages across runs. A provider failure before a response
     has no stage to save. Hosts must separately account for any such billed attempts.
     """
-    budget = review_call_budget(guidance, depth=depth, reserved_calls=reserved_calls, term_limit=term_limit)
+    budget = review_call_budget(guidance, depth=depth, reserved_calls=reserved_calls,
+                                term_limit=term_limit, diagnostic=diagnostic)
     if max_calls is not None and (type(max_calls) is not int or max_calls < budget.minimum):
         raise ValueError(f"Model call budget requires at least {budget.minimum} calls for this request")
     if checkpoint is not None and not callable(checkpoint):
@@ -89,6 +91,8 @@ def run_prompt_review(
     parameters = {"request": request, "guidance": guidance, "depth": depth, "scope": scope}
     if term_limit is not None:
         parameters["term_limit"] = term_limit
+    if diagnostic:
+        parameters["diagnostic"] = True
     binding = fingerprint(parameters)
     steps = _restore(resume, binding, budget.with_repair - reserved_calls)
     completed = len(steps)
@@ -119,7 +123,7 @@ def run_prompt_review(
             state = {"contract": _CHECKPOINT, "binding_id": binding, "steps": deepcopy(steps)}
             checkpoint(dict(state, checkpoint_id=fingerprint(state)))
 
-    result = refine_prompt(request, guidance, stage_call, depth=depth, term_limit=term_limit,
+    result = refine_prompt(request, guidance, stage_call, depth=depth, term_limit=term_limit, diagnostic=diagnostic,
                            on_validated=save_validated)
     if len(steps) != index:
         raise ValueError("Unexpected steps after the final review")
@@ -140,7 +144,7 @@ def _advice(module, request, selection):
 def preview_module_prompt(
     module, request: str, *, depth: Optional[int] = None, reserved_calls: int = 0,
     max_calls: Optional[int] = None, selection: SelectionContext = SelectionContext(),
-    term_limit: Optional[int] = None,
+    term_limit: Optional[int] = None, diagnostic: bool = False,
 ) -> dict:
     """Describe a fresh run from a Module or PromptProfile without invoking any host callbacks."""
     if not isinstance(request, str):
@@ -149,10 +153,12 @@ def preview_module_prompt(
         raise ValueError("Expected a nonnegative call limit")
     guidance = {} if depth == 0 else _advice(module, request, selection)
     review_depth = 0 if depth is None else depth
-    budget = review_call_budget(guidance, depth=review_depth, reserved_calls=reserved_calls, term_limit=term_limit)
-    stages, repair = _review_stages(guidance, review_depth, term_limit)
+    budget = review_call_budget(guidance, depth=review_depth, reserved_calls=reserved_calls,
+                                term_limit=term_limit, diagnostic=diagnostic)
+    stages, repair = _review_stages(guidance, review_depth, term_limit, diagnostic)
     return {
         "contract": "palamedes-prompt-preview/1", "domain": module.domain, "depth": depth,
+        **({"diagnostic": True} if diagnostic else {}),
         **({"term_limit": term_limit} if term_limit is not None else {}),
         "request_id": fingerprint(request), "guidance_id": fingerprint(guidance), "guidance": guidance,
         "review_stages": stages, "repair_stages": repair,
@@ -169,13 +175,13 @@ def prepare_module_prompt(
     module, request: str, invoke: Callable[[str, dict], dict], *, depth: int,
     max_calls: Optional[int] = None, selection: SelectionContext = SelectionContext(),
     checkpoint: Optional[Callable[[dict], None]] = None, resume: Optional[dict] = None,
-    term_limit: Optional[int] = None,
+    term_limit: Optional[int] = None, diagnostic: bool = False,
 ) -> Optional[dict]:
     """Review a host-approved request separately from capture, conversion or other execution."""
     guidance = _advice(module, request, selection) if depth else {}
     scope = _module_scope(module)
     result = run_prompt_review(request, guidance, invoke, depth=depth, max_calls=max_calls, term_limit=term_limit,
-                               checkpoint=checkpoint, resume=resume, scope=scope)
+                               diagnostic=diagnostic, checkpoint=checkpoint, resume=resume, scope=scope)
     if not result["stages"]:
         return None
     return {"contract": _PACKET, **scope, "guidance": guidance, **result}

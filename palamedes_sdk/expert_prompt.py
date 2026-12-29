@@ -144,10 +144,13 @@ def expert_prompt(request: str, domain: str, techniques: Iterable[Technique], *,
     }
 
 
-def review_shortlist_required(guidance: dict, depth: int, term_limit: Optional[int]) -> bool:
+def review_shortlist_required(guidance: dict, depth: int, term_limit: Optional[int], *,
+                              diagnostic: bool = False) -> bool:
     """Use the same selection rule for preflight, fresh calls and replay."""
     if type(depth) is not int or depth not in (0, 2, 3, 4):
         raise ValueError("Expected depth 0, 2, 3 or 4")
+    if type(diagnostic) is not bool or (diagnostic and not depth):
+        raise ValueError("Diagnostic review requires depth 2, 3 or 4 and a boolean flag")
     if term_limit is None:
         return False
     if type(term_limit) is not int or term_limit < 1 or not depth:
@@ -176,11 +179,30 @@ def applied_guidance(guidance: dict, review: dict, prompt: str) -> dict:
     return dict(guidance, reviewed_prompt=prompt)
 
 
+_DIAGNOSTIC_INSTRUCTIONS = {
+    "D1": "In at most two sentences, separate the reported symptom from the constraints and say "
+          "what evidence would distinguish competing hypotheses.",
+    "D2": "For each term, describe an observation or experiment that separates the hypotheses. "
+          "Use the request's language and keep untested causes tentative.",
+    "D2b": "Prefer terms that distinguish competing causes with the available evidence.",
+    "D3": "Preserve evidence sources and compare impacts and recovery options under the same conditions.",
+    "D4": "Remove unsupported causes, actions and permissions. Retain falsification tests and user-visible checks.",
+    "D5": "Separate observations from hypotheses. For each possible cause, give a control and a test that could "
+          "disprove it. State the expected user-visible result. For changes, protect existing work, distinguish a workaround "
+          "from recovery and include rollback and regression checks.",
+    "D6": "Flag unsupported causes, missing falsification tests or user-visible checks, and workarounds "
+          "presented as recovery. For changes, check preservation, rollback and regression coverage.",
+    "D7": "When addressing the defects, keep observations separate from hypotheses and distinguish "
+          "temporary workarounds from verified recovery. Keep relevant controls and regression checks.",
+}
+
+
 def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], dict],
                   *, depth: int, term_limit: Optional[int] = None,
+                  diagnostic: bool = False,
                   on_validated: Optional[Callable[[str], None]] = None) -> dict:
     """Run independent host calls. Never execute or replace the original request."""
-    narrow = review_shortlist_required(guidance, depth, term_limit)
+    narrow = review_shortlist_required(guidance, depth, term_limit, diagnostic=diagnostic)
     if not depth or not guidance:
         return {"prompt": request, "stages": {}}
 
@@ -198,6 +220,9 @@ def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], di
 
     def call(stage, instruction, **inputs):
         # The original request is common to every call. Store its digest once, separately.
+        if diagnostic:
+            rule = _DIAGNOSTIC_INSTRUCTIONS["D6" if stage == "D6b" else stage]
+            instruction = f"{rule} {instruction}"
         parameters = dict(instruction=instruction, guidance=guidance, **inputs)
         payload = dict(original=request, **parameters)
         result = deepcopy(invoke(stage, deepcopy(payload)))
@@ -238,6 +263,8 @@ def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], di
         validated("D2b")
     if term_limit is not None:
         review_record.update(version="expert-review/2", term_limit=term_limit, selected_terms=terms)
+    if diagnostic:
+        review_record.update(version="expert-review/3", diagnostic=True)
     rules = {}
     if depth >= 3:
         rules["rules"] = write("D3", "Group actions and checks by target.", meanings=meanings)
@@ -276,7 +303,8 @@ def verify_refinement(guidance: dict, stages: dict, review: dict, prompt: str, *
             or not re.fullmatch(r"[0-9a-f]{64}", review["request_id"])):
         raise ValueError("Invalid expert review record")
     replay = refine_prompt(request or "", guidance, lambda stage, inputs: stages.get(stage),
-                           depth=review.get("depth"), term_limit=review.get("term_limit"))
+                           depth=review.get("depth"), term_limit=review.get("term_limit"),
+                           diagnostic=review.get("diagnostic", False))
     if replay["stages"] != stages or replay["prompt"] != prompt:
         raise ValueError("Expert review stage or selected prompt mismatch")
     expected = replay["review"]
