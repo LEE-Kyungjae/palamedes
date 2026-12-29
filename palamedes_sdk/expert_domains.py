@@ -52,10 +52,14 @@ COLLECTION = (
 )
 
 
-def planning_techniques(domains=(), catalog=()):
+def domain_techniques(domain, domains=(), catalog=()):
     """Combine built-ins with only the catalog domains explicitly selected by the host."""
-    allowed = {"planning", *domains}
+    allowed = {domain, *domains}
     return tuple(item for item in (*PLANNING, *QUANT, *COLLECTION, *catalog) if item.domain in allowed)
+
+
+def planning_techniques(domains=(), catalog=()):
+    return domain_techniques("planning", domains, catalog)
 
 
 def planning_selection(mission: dict) -> SelectionContext:

@@ -104,6 +104,40 @@ Python에서는 `generate_planning_brief`에 `supporting_domains=("quant", "coll
 명시한 제약에 따라 기법을 뺄 수 있습니다. `planning-verify`에 `--mission`을 지정하면
 필드와 기법의 연결도 다시 확인합니다. 깊이 2~4에서는 이 선택으로 호출이 늘 수 있습니다.
 
+### 실행 전에 기법과 호출 수 확인하기
+
+`prompt-preview`는 새 요청에 쓸 기법, 적용 방법, 확인 기준과 호출 한도를
+JSON으로 보여 줍니다. 기획은 미션 JSON을, 다른 모듈은 호스트가 검토용으로
+선택한 UTF-8 요청 파일을 읽습니다. 모델 설정과 원본 데이터는 필요 없습니다.
+
+```bash
+run="$(mktemp -d)"
+printf '%s' '{"mission":"원본 수집과 백테스트의 승인 조건을 정해"}' > "$run/mission.json"
+python3 -m palamedes prompt-preview --mission "$run/mission.json" \
+  --expert-domain collection --expert-domain quant --expert-depth 2 --max-calls 7
+
+printf '%s' '원본 수집과 백테스트 절차를 검토해' > "$run/request.txt"
+python3 -m palamedes prompt-preview --module collection --request-file "$run/request.txt"
+python3 -m palamedes prompt-preview --module quant --request-file "$run/request.txt" --expert-depth 3
+```
+
+첫 명령은 검토 4회와 기획 초안·수정 2회를 합쳐 `calls.minimum`이 6입니다.
+한도가 7이면 검토를 시작할 수 있습니다. 보정과 재검토까지는 총 8회가 필요해서
+`calls.can_cover_repair`가 거짓입니다. 보정 단계 자체가 없는 경우 이 값은
+`null`입니다. 한도가 부족해도 미리보기는 결과를 출력합니다. `calls.can_start`는
+호출 수만 따집니다. 저장된 단계, 자료의 유효성, 모델 접속 여부는 검사하지 않습니다.
+
+수집과 Quant는 각각 자기 분야의 기법만 고릅니다. 별도 분야는 `--expert-catalog`로
+불러와 `--module`에 해당 분야 이름을 지정하세요. 모델을 쓰는 후속 업무가 있다면
+SDK의 `preview_module_prompt(module, request, depth=3, reserved_calls=2)`처럼
+호스트가 쓸 횟수를 따로 예약합니다. 실행 함수가 준비되기 전에는 `module` 자리에
+`palamedes_sdk.expert_prompt.PromptProfile`을 쓸 수 있습니다.
+
+기획용 `palamedes_planning_brief.preview_planning_prompt`와 공통 SDK의
+`palamedes_sdk.expert_review.preview_module_prompt`는 모델을 호출하지 않습니다.
+실행 후 `request_id`와 `guidance_id`를 실행 기록과 대조하세요. 미리보기는
+요청 원문을 출력하지 않지만 선택한 용어표의 지침과 출처는 표시합니다.
+
 ### 중단된 기획 검토 이어서 실행하기
 
 검토 단계를 저장하려면 `planning-brief`에 `--review-checkpoints <새 디렉터리>`와

@@ -11,8 +11,11 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Union
 
-from palamedes_sdk.expert_review import run_prompt_review
-from palamedes_sdk.expert_domains import planning_field_advice, planning_selection, planning_techniques
+from palamedes_sdk.expert_review import preview_module_prompt, run_prompt_review
+from palamedes_sdk.expert_domains import (
+    domain_techniques, planning_field_advice, planning_selection, planning_techniques,
+)
+from palamedes_sdk.expert_prompt import PromptProfile
 from palamedes_sdk.expert_prompt import Technique, load_techniques, refine_prompt, verify_refinement
 from palamedes_sdk.modules import Module, Observation, Outcome, run_module, verify_receipt_chain
 from palamedes_chat import _provider_json, provider_from_config
@@ -197,6 +200,29 @@ def _resume_summary(review, usage, count):
             "prefix_id": _fingerprint([review["calls"][:count], usage[:count]])}
 
 
+def _planning_options(expert_depth, supporting_domains, techniques):
+    if expert_depth == 0:
+        return (), ()
+    if techniques is None:
+        techniques = planning_techniques(supporting_domains)
+    return techniques, supporting_domains
+
+
+def preview_planning_prompt(
+    mission_record: dict, *, expert_depth: Optional[int] = None, max_calls: Optional[int] = None,
+    techniques: Optional[tuple[Technique, ...]] = None, supporting_domains: tuple[str, ...] = (),
+) -> dict:
+    """Preview technique selection and the total call budget for a fresh planning run."""
+    if not isinstance(mission_record, dict) or not mission_record:
+        raise ValueError("mission record must be a non-empty object")
+    mission = _mission_payload(mission_record)
+    profile = PromptProfile("planning", *_planning_options(expert_depth, supporting_domains, techniques))
+    return preview_module_prompt(
+        profile, _mission_request(mission), depth=expert_depth, reserved_calls=2,
+        max_calls=max_calls, selection=planning_selection(mission),
+    )
+
+
 def generate_planning_brief(
     mission_record: Dict[str, Any],
     provider: Any,
@@ -235,10 +261,7 @@ def generate_planning_brief(
     request = _mission_request(mission)
     inputs = dict(mission_record=mission_record, plan_scale=plan_scale, planning_stage=planning_stage,
                   context=context, expert_depth=expert_depth, max_calls=max_calls)
-    if expert_depth == 0:
-        supporting_domains, techniques = (), ()
-    elif techniques is None:
-        techniques = planning_techniques(supporting_domains)
+    techniques, supporting_domains = _planning_options(expert_depth, supporting_domains, techniques)
     module = Module("planning", "2", techniques, execute, verify, supporting_domains=supporting_domains,
                     consumes_observation=evidence is not None)
     outcome = run_module(module, request, inputs, record=record if record is not None else lambda _: None,
@@ -532,6 +555,44 @@ def _review_writer(directory, output):
     return save
 
 
+def _expert_options(args, domain):
+    depth = getattr(args, "expert_depth", None)
+    if depth == 0:
+        return depth, (), ()
+    domains = tuple(getattr(args, "expert_domain", ()))
+    catalog = ()
+    if getattr(args, "expert_catalog", None):
+        try:
+            with Path(args.expert_catalog).expanduser().open(encoding="utf-8-sig", newline="") as stream:
+                catalog = load_techniques(stream)
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"Invalid expert catalog: {exc}") from exc
+    techniques = domain_techniques(domain, domains, catalog)
+    if not any(item.domain == domain for item in techniques):
+        raise ValueError("Unknown module domain")
+    return depth, domains, techniques
+
+
+def cmd_prompt_preview(args: Any) -> None:
+    if (args.module == "planning") != (args.mission is not None):
+        raise ValueError("Use --mission for planning and --request-file for other modules")
+    depth, domains, techniques = _expert_options(args, args.module)
+    if args.module == "planning":
+        result = preview_planning_prompt(
+            _read_object(args.mission), expert_depth=depth, max_calls=args.max_calls,
+            techniques=techniques, supporting_domains=domains,
+        )
+    else:
+        try:
+            request = Path(args.request_file).expanduser().read_text(encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"Cannot read request file: {exc}") from exc
+        result = preview_module_prompt(
+            PromptProfile(args.module, techniques, domains), request, depth=depth, max_calls=args.max_calls,
+        )
+    print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+
+
 def cmd_planning_verify(args: Any) -> None:
     summary = _read_object(args.receipt)
     report = verify_planning_generation(
@@ -544,16 +605,7 @@ def cmd_planning_verify(args: Any) -> None:
 def cmd_planning_brief(args: Any) -> None:
     output = Path(args.output).expanduser().absolute()
     _require_new_output(output)
-    depth = getattr(args, "expert_depth", None)
-    domains = tuple(getattr(args, "expert_domain", ())) if depth != 0 else ()
-    catalog = ()
-    if depth != 0 and getattr(args, "expert_catalog", None):
-        try:
-            with Path(args.expert_catalog).expanduser().open(encoding="utf-8-sig", newline="") as stream:
-                catalog = load_techniques(stream)
-        except (OSError, ValueError) as exc:
-            raise ValueError(f"Invalid expert catalog: {exc}") from exc
-    techniques = planning_techniques(domains, catalog)
+    depth, domains, techniques = _expert_options(args, "planning")
     receipts = []
     mission = _read_object(args.mission)
     evidence, parents = None, []

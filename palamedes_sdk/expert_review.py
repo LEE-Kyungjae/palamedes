@@ -24,14 +24,20 @@ class ReviewBudget:
     with_repair: int
 
 
-def review_call_budget(guidance: dict, *, depth: int, reserved_calls: int = 0) -> ReviewBudget:
+def _review_stages(guidance, depth):
     if type(depth) is not int or depth not in (0, 2, 3, 4):
         raise ValueError("Expected depth 0, 2, 3 or 4")
+    if not guidance or not depth:
+        return [], []
+    return [f"D{i}" for i in range(1, depth + 1)] + ["D5", "D6"], ["D7", "D6b"]
+
+
+def review_call_budget(guidance: dict, *, depth: int, reserved_calls: int = 0) -> ReviewBudget:
+    stages, repair = _review_stages(guidance, depth)
     if type(reserved_calls) is not int or reserved_calls < 0:
         raise ValueError("Expected a nonnegative number of reserved calls")
-    steps = depth + 2 if guidance and depth else 0
-    minimum = steps + reserved_calls
-    return ReviewBudget(minimum, minimum + (2 if steps else 0))
+    minimum = len(stages) + reserved_calls
+    return ReviewBudget(minimum, minimum + len(repair))
 
 
 def _snapshot(value):
@@ -120,6 +126,32 @@ def _advice(module, request, selection):
         raise ValueError("Expected a text request")
     return expert_prompt(request, module.domain, module.techniques,
                          supporting_domains=module.supporting_domains, selection=selection)
+
+
+def preview_module_prompt(
+    module, request: str, *, depth: Optional[int] = None, reserved_calls: int = 0,
+    max_calls: Optional[int] = None, selection: SelectionContext = SelectionContext(),
+) -> dict:
+    """Describe a fresh run from a Module or PromptProfile without invoking any host callbacks."""
+    if not isinstance(request, str):
+        raise ValueError("Expected a text request")
+    if max_calls is not None and (type(max_calls) is not int or max_calls < 0):
+        raise ValueError("Expected a nonnegative call limit")
+    guidance = {} if depth == 0 else _advice(module, request, selection)
+    review_depth = 0 if depth is None else depth
+    budget = review_call_budget(guidance, depth=review_depth, reserved_calls=reserved_calls)
+    stages, repair = _review_stages(guidance, review_depth)
+    return {
+        "contract": "palamedes-prompt-preview/1", "domain": module.domain, "depth": depth,
+        "request_id": fingerprint(request), "guidance_id": fingerprint(guidance), "guidance": guidance,
+        "review_stages": stages, "repair_stages": repair,
+        "calls": {
+            "reserved": reserved_calls, "minimum": budget.minimum, "with_repair": budget.with_repair,
+            "max_calls": max_calls, "can_start": max_calls is None or max_calls >= budget.minimum,
+            "can_cover_repair": (max_calls is None or max_calls >= budget.with_repair) if repair else None,
+        },
+        "execution_authority_issued": False,
+    }
 
 
 def prepare_module_prompt(

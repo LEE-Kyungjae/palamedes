@@ -3765,6 +3765,13 @@ def cmd_team(args: argparse.Namespace) -> None:
     print(json.dumps({"ok": True, "type": f"team_{args.team_action}", **result}, indent=2, ensure_ascii=False))
 
 
+def _add_prompt_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--expert-depth", type=int, choices=(0, 2, 3, 4),
+                        help="Use local techniques by default, 0 to disable, or 2–4 for model review.")
+    parser.add_argument("--expert-domain", action="append", default=[],
+                        help="Include another technique domain, such as collection or quant. Repeat for more.")
+
+
 def build_parser() -> argparse.ArgumentParser:
     from palamedes_chat import provider_names
 
@@ -3808,6 +3815,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--agent-role", type=str, default="strategist")
     s.set_defaults(func=cmd_chat)
 
+    s = sub.add_parser("prompt-preview", help="Inspect selected techniques and call limits offline.")
+    s.add_argument("--module", default="planning", help="planning, quant, collection or a catalog domain.")
+    source = s.add_mutually_exclusive_group(required=True)
+    source.add_argument("--mission", help="Planning mission JSON.")
+    source.add_argument("--request-file", help="UTF-8 request for a non-planning module.")
+    _add_prompt_options(s)
+    s.add_argument("--expert-catalog", help="Load a custom domain or additional techniques from a trusted TSV.")
+    s.add_argument("--max-calls", type=int, help="Check whether a call limit covers review and any planning steps.")
+    s.set_defaults(func=cmd_prompt_preview)
+
     s = sub.add_parser("planning-verify", help="Recheck a planning result and receipt chain offline.")
     s.add_argument("--generation", required=True, help="Saved planning generation JSON.")
     s.add_argument("--receipt", required=True, help="JSON summary printed by planning-brief.")
@@ -3823,10 +3840,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--context-file", default="", help="Optional bounded project evidence text.")
     s.add_argument("--plan-scale", choices=("auto", "decision", "feature", "content", "service", "platform"), default="auto")
     s.add_argument("--planning-stage", choices=("direction", "concept", "approval", "delivery"), default="approval")
-    s.add_argument("--expert-depth", type=int, choices=(0, 2, 3, 4),
-                   help="Use local techniques by default, 0 to disable, or 2–4 for model review.")
-    s.add_argument("--expert-domain", action="append", default=[],
-                   help="Include another technique domain, such as collection or quant. Repeat for more.")
+    _add_prompt_options(s)
     s.add_argument("--expert-catalog", help="Read additional techniques from an expert-terminology TSV.")
     s.add_argument("--evidence", help="Local module outcome with a verified observation and parent receipts.")
     s.add_argument("--max-calls", type=int, help="Limit model calls across refinement and both planning steps.")
@@ -4159,6 +4173,12 @@ def cmd_chat(args: argparse.Namespace) -> None:
     from palamedes_chat import cmd_chat as run_chat_command
 
     run_chat_command(args, sys.modules[__name__])
+
+
+def cmd_prompt_preview(args: argparse.Namespace) -> None:
+    from palamedes_planning_brief import cmd_prompt_preview as preview
+
+    preview(args)
 
 
 def cmd_planning_verify(args: argparse.Namespace) -> None:

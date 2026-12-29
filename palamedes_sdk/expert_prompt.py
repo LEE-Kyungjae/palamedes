@@ -35,6 +35,34 @@ class Technique:
 
 
 @dataclass(frozen=True)
+class PromptProfile:
+    """A module's technique selection rules, usable before its host is available."""
+
+    domain: str
+    techniques: tuple[Technique, ...]
+    supporting_domains: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        if not isinstance(self.domain, str) or not self.domain.strip():
+            raise ValueError("Expected a module domain")
+        if isinstance(self.supporting_domains, str):
+            raise ValueError("Supporting domains must be a sequence of names")
+        object.__setattr__(self, "techniques", tuple(self.techniques))
+        object.__setattr__(self, "supporting_domains", tuple(self.supporting_domains))
+        if not all(isinstance(name, str) and name.strip() for name in self.supporting_domains):
+            raise ValueError("Invalid supporting domain")
+        if not all(isinstance(item, Technique) for item in self.techniques):
+            raise ValueError("Expected module techniques")
+        domains = {item.domain for item in self.techniques}
+        if domains - {self.domain, *self.supporting_domains}:
+            raise ValueError("Technique belongs to another module")
+        if set(self.supporting_domains) - domains:
+            raise ValueError("Unknown supporting domain")
+        if len({_normalized(item.term) for item in self.techniques}) != len(self.techniques):
+            raise ValueError("Duplicate module technique")
+
+
+@dataclass(frozen=True)
 class SelectionContext:
     """A host identifies applicable techniques by field name, never by copying field values."""
 

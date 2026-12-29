@@ -111,6 +111,41 @@ uses evidence or context to add techniques. Non-goals and explicit restrictions
 can suppress a match. Pass `--mission` to `planning-verify` to recheck these
 field associations. A match can trigger extra calls at depths 2 through 4.
 
+### Previewing techniques and call limits
+
+Use `prompt-preview` to inspect a fresh request before contacting a provider.
+Planning reads a mission JSON file. Other modules read the UTF-8 text the host
+has chosen for review. The report lists actions, checks, sources and call limits.
+
+```bash
+run="$(mktemp -d)"
+printf '%s' '{"mission":"Define a decision gate for source capture in a backtest."}' > "$run/mission.json"
+python3 -m palamedes prompt-preview --mission "$run/mission.json" \
+  --expert-domain collection --expert-domain quant --expert-depth 2 --max-calls 7
+
+printf '%s' 'Review source capture in a backtest.' > "$run/request.txt"
+python3 -m palamedes prompt-preview --module collection --request-file "$run/request.txt"
+python3 -m palamedes prompt-preview --module quant --request-file "$run/request.txt" --expert-depth 3
+```
+
+The first example needs four review calls plus two for the draft and revision.
+A limit of seven covers the minimum of six. A repair and recheck bring the total
+to eight, so `calls.can_cover_repair` is false. It is null when there is no repair
+stage. The command prints a report even if the limit is too low. Check
+`calls.can_start` for the budget decision. The preview does not validate evidence,
+checkpoints or provider availability.
+
+The other two examples use only the selected module's techniques. For a custom
+domain, pass its name to `--module` and its trusted TSV to `--expert-catalog`.
+In Python, `palamedes_sdk.expert_review.preview_module_prompt` accepts a module
+or a `palamedes_sdk.expert_prompt.PromptProfile`. Use `reserved_calls` to account
+for any provider calls the host needs after review. Planning callers should use
+`palamedes_planning_brief.preview_planning_prompt`, which reserves two.
+
+Both functions work offline. Compare `request_id` and `guidance_id` with the
+receipt after execution. The report omits the request text and includes actions,
+checks and sources from the selected techniques.
+
 ### Resuming a planning review
 
 Pass `--review-checkpoints <new-directory>` and `--expert-depth` 2, 3 or 4 to
