@@ -25,16 +25,7 @@ def _check_score(value, expected, origin):
         raise ValueError(f"Invalid {origin} scenario Brier score")
 
 
-def _forecast(inputs):
-    if set(inputs) != {"hypothesis", "decision", "evaluation"}:
-        raise ValueError("Provide a hypothesis, decision and explicit evaluation or null")
-    hypothesis, decision, evaluation = (inputs[key] for key in ("hypothesis", "decision", "evaluation"))
-    hypothesis_id = _label(hypothesis, "hypothesis_id")
-    decision_id = _label(decision, "decision_id")
-    if _label(decision, "hypothesis_id") != hypothesis_id:
-        raise ValueError("Decision belongs to a different hypothesis")
-
-    scenarios = hypothesis.get("scenarios")
+def _scenario_probabilities(scenarios):
     if not isinstance(scenarios, (list, tuple)) or len(scenarios) < 2:
         raise ValueError("Expected at least two frozen scenarios")
     probabilities = {}
@@ -48,7 +39,19 @@ def _forecast(inputs):
         probabilities[name] = float(value)
     if not isclose(fsum(probabilities.values()), 1.0, abs_tol=1e-6):
         raise ValueError("Scenario probabilities must sum to one")
+    return probabilities
 
+
+def _forecast(inputs):
+    if set(inputs) != {"hypothesis", "decision", "evaluation"}:
+        raise ValueError("Provide a hypothesis, decision and explicit evaluation or null")
+    hypothesis, decision, evaluation = (inputs[key] for key in ("hypothesis", "decision", "evaluation"))
+    hypothesis_id = _label(hypothesis, "hypothesis_id")
+    decision_id = _label(decision, "decision_id")
+    if _label(decision, "hypothesis_id") != hypothesis_id:
+        raise ValueError("Decision belongs to a different hypothesis")
+
+    probabilities = _scenario_probabilities(hypothesis.get("scenarios"))
     realized = expected = None
     if evaluation is not None:
         if (_label(evaluation, "hypothesis_id") != hypothesis_id

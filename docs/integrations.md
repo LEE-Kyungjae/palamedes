@@ -251,6 +251,43 @@ host calculation against the full sum before issuing a verified receipt.
 The host owns record provenance and timing. This check cannot export a score as a
 source observation or issue an order.
 
+### Reviewing prediction decisions at a cutoff
+
+The host supplies its investment `ledger`, a nonempty list of distinct `decision_ids`
+and an ISO timestamp `cutoff` with a time zone. The report follows the supplied order.
+
+```python
+from investment_intelligence.evaluation import score_scenarios
+from palamedes_sdk.modules import run_module
+from palamedes_sdk.quant_scorecard import prediction_scorecard_module, verify_prediction_scorecard
+
+module = prediction_scorecard_module(ledger, score_scenarios)
+inputs = {"decision_ids": decision_ids, "cutoff": cutoff}
+request = "Check scenario probabilities using Point-in-Time Analysis."
+receipts = []
+result = run_module(module, request, inputs, record=receipts.append)
+verify_prediction_scorecard(result, ledger, request, inputs)
+report = result.checked_output("quant")
+print(report["counts"], report["mean_brier_score"])
+```
+
+The module checks the ledger count and head, reads the selected records and repeats
+the check after scoring. Both event registration and the relevant observation or
+evaluation time must fall at or before the cutoff. A later evaluation leaves an
+earlier report unchanged. A missing decision, two terminal outcomes for one
+decision or a change to selected records during scoring prevents publication.
+
+Only `resolved` decisions count toward the mean. With none, the mean is `None`.
+The report counts `pending`, `cancelled` and `unable` separately. The copper
+commitment must match the hypothesis probabilities. Its specialized copy of
+`prediction.evaluated` does not add a second score. A conflicting copy fails verification.
+
+For a reviewed request, pass the same `prepared_prompt` to both calls. Offline
+verification rereads the ledger without calling the host scorer or a model.
+The host decides which records the caller may read. The report checks the
+recorded classification and score for consistency. It does not establish that
+the original outcome label is correct or the sample is representative.
+
 ### Limiting the number of techniques
 
 Add `--expert-term-limit 1` to the first preview example to select one of the
