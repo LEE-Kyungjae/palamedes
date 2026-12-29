@@ -1,23 +1,25 @@
 """Starter profiles. Hosts can supply their own techniques without changing the core."""
 
-from .expert_prompt import SelectionContext, Technique, expert_prompt
+from .expert_prompt import SelectionContext, Technique, expert_prompt, merge_techniques
 
 
 _GATE = Technique(
-    "planning", "Decision Gate", "의사결정|승인 조건|중단 조건|go/no-go|stop condition",
+    "planning", "Decision Gate", "의사결정|승인 조건|중단 조건|통과 기준|go/no-go|stop condition|approval criteria",
     "Define the decision, evidence required and outcomes for both branches.",
     "Check that failure can stop or revise the plan before commitment.",
     "palamedes_mission/_17_scale_adaptive_plan.py#decision_gates",
 )
 _PROBE = Technique(
-    "planning", "Validation Probe", "가설|불확실성|검증 계획|assumption|hypothesis|hypotheses|test whether",
+    "planning", "Validation Probe",
+    "가설|불확실성|검증 계획|반증 조건|반증 기준|assumption|hypothesis|hypotheses|test whether|falsification criteria",
     "Separate observations from assumptions and propose a probe for each unknown.",
     "Check that each probe can disconfirm its assumption.",
     "palamedes_mission/_17_scale_adaptive_plan.py#knowledge_ledger",
 )
 
 PLANNING = (
-    Technique("planning", "Interface Contract", "연결 모듈|모듈 연결|모듈 계약|module interface",
+    Technique("planning", "Interface Contract",
+              "연결 모듈|모듈 연결|모듈 계약|입출력 계약|인터페이스 계약|module interface|input/output contract",
               "Define the inputs, outputs, authority and evidence each module owns.",
               "Replay a successful handoff and reject a failed or incompatible upstream result.",
               "palamedes_sdk/modules.py#run_module"),
@@ -27,35 +29,60 @@ PLANNING = (
               "Map each requirement to a provider or an external dependency.",
               "Identify unresolved requirements before scheduling dependent phases.",
               "palamedes_mission/_17_scale_adaptive_plan.py#components"),
+    Technique("planning", "Decision Analysis",
+              "대안 비교|해결책 비교|전략 선택|대안 선택|상충 관계|compare alternatives|compare the alternatives|trade-off analysis",
+              "필수 조건을 적용한 뒤 비용과 위험, 복구 가능성을 같은 기준으로 비교한다",
+              "선택한 근거와 결론이 바뀌는 조건을 기록한다",
+              "https://www.nasa.gov/reference/6-8-decision-analysis/"),
 )
 
 QUANT = (
-    Technique("quant", "Point-in-Time Analysis", "백테스트|backtest|시점 편향|미래 정보|판단 시점",
+    Technique("quant", "Point-in-Time Analysis",
+              "백테스트|backtest|시점 편향|미래 정보|판단 시점|기준 시각 이후|기준 시점 이후|미래 데이터 누수|"
+              "look-ahead bias|lookahead bias|look ahead bias|point-in-time data",
               "Separate event_time, known_at and collected_at at the decision cutoff.",
               "Exclude information unavailable at the cutoff and rerun the comparison.",
               "investment_intelligence/adapters/dataground.py#DataGroundEvidenceAdapter"),
-    Technique("quant", "Brier Score", "확률 예측|예측 확률|probability forecast",
+    Technique("quant", "Brier Score",
+              "확률 예측|예측 확률|브라이어 점수|브라이어 스코어|브리어 점수|probability forecast|brier loss",
               "Pair each probability forecast with its resolved binary outcome.",
               "Report mean squared error over resolved forecasts and count pending outcomes.",
               "Palamedes Investment Intelligence README / Prediction Ledger"),
+    Technique("quant", "Time Series Cross-Validation",
+              "워크포워드 검증|워크포워드 평가|시계열 교차 검증|walk-forward validation|walk forward validation|walk-forward evaluation|rolling forecasting origin|time series cross validation",
+              "평가 시점을 순서대로 옮기며 각 시점까지 사용할 수 있던 자료로만 학습한다",
+              "구간별 학습 종료 시각과 예측 기간을 대조하고 같은 예측 기간의 오차를 비교한다",
+              "https://otexts.com/fpp3/toolbox.html#sec-tscv"),
 )
 
 COLLECTION = (
-    Technique("collection", "Source Capture", "수집 체계|원본 수집|출처 추적|데이터 수집|수집 이력",
+    Technique("collection", "Source Capture",
+              "수집 체계|원본 수집|수집 원본|출처 추적|데이터 수집|수집 이력|raw capture|raw snapshot",
               "Retain the original artifact with source ID, capture ID and collection time.",
               "Trace a curated record to the original capture and verify replay.",
               "DataGround docs/multimodal-dw-architecture.md"),
-    Technique("collection", "Data Lineage", "데이터 계보|변환 이력|재처리|replay",
+    Technique("collection", "Data Lineage",
+              "데이터 계보|데이터 리니지|변환 이력|정제 이력|변환 경로|재처리|transformation history|replay",
               "Link raw, staging and curated records through each transformation.",
               "Compare replayed records and locate the first divergent transformation.",
               "DataGround docs/multimodal-dw-architecture.md"),
+    Technique("collection", "Fixity Check",
+              "원본 무결성|파일 무결성|파일 체크섬|체크섬 검증|체크섬을 검증|file integrity|stored checksum|verify the checksum|checksum verification",
+              "저장한 원본의 바이트 수와 체크섬을 처음 기록한 값과 대조한다",
+              "같은 크기의 파일에서 일부 바이트를 바꿨을 때도 불일치를 감지하는지 확인한다",
+              "https://www.dpconline.org/handbook/technical-solutions-and-tools/fixity-and-checksums"),
+    Technique("collection", "Deduplication",
+              "중복 수집|중복 적재|중복 레코드|중복 행 제거|중복 데이터 제거|duplicate records|duplicate ingestion|deduplicate rows",
+              "출처와 레코드 식별자, 수정 버전을 기준으로 같은 자료의 재전송을 구분한다",
+              "같은 버전을 다시 받아도 한 번만 집계하고 정정본은 따로 남는지 확인한다",
+              "https://spark.apache.org/docs/latest/streaming/apis-on-dataframes-and-datasets.html#streaming-deduplication"),
 )
 
 
 def domain_techniques(domain, domains=(), catalog=()):
     """Combine built-ins with only the catalog domains explicitly selected by the host."""
     allowed = {domain, *domains}
-    return tuple(item for item in (*PLANNING, *QUANT, *COLLECTION, *catalog) if item.domain in allowed)
+    return merge_techniques(item for item in (*PLANNING, *QUANT, *COLLECTION, *catalog) if item.domain in allowed)
 
 
 def planning_techniques(domains=(), catalog=()):

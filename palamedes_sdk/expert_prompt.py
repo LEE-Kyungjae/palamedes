@@ -6,7 +6,7 @@ import csv
 import re
 import unicodedata
 from copy import deepcopy
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Callable, Iterable, Optional, TextIO
 
 from palamedes_observe import fingerprint
@@ -32,6 +32,27 @@ class Technique:
             raise ValueError("Unexpected whitespace around domain or term")
         if any(not cue.strip() for cue in self.cues.split("|")):
             raise ValueError("Empty technique cue")
+
+
+def _definition(item: Technique) -> tuple[str, ...]:
+    """Cues affect retrieval, never the meaning or field attribution of a technique."""
+    return item.domain, item.term, item.action, item.check, item.source
+
+
+def merge_techniques(items: Iterable[Technique]) -> tuple[Technique, ...]:
+    """Combine trusted catalogs in order. A repeated term may add aliases only."""
+    merged = {}
+    for item in items:
+        name = _normalized(item.term)
+        prior = merged.get(name)
+        if prior is None:
+            merged[name] = item
+        elif _definition(prior) != _definition(item):
+            raise ValueError(f"Conflicting technique definitions: {prior.term}")
+        elif prior.cues != item.cues:
+            aliases = dict.fromkeys([*prior.cues.split("|"), *item.cues.split("|")])
+            merged[name] = replace(prior, cues="|".join(aliases))
+    return tuple(merged.values())
 
 
 @dataclass(frozen=True)
@@ -111,7 +132,7 @@ _WORK = re.compile(
 )
 _EXCLUDE = re.compile(
     r"\s*(?:은|는|을|를|만)?\s*(?:유지|그대로|제외|말고|건드리지|바꾸지|빼고|놔두|놔둬|"
-    r"(?:변경|추가|적용|수정|사용|검증|검토)(?:은|는|을|를)?\s*하지\s*(?:마|말|않))"
+    r"(?:(?:변경|추가|적용|수정|사용|검증|검토|실행|수행|진행)(?:은|는|을|를)?\s*)?하지\s*(?:마|말|않))"
 )
 _EXCLUDE_PREFIX = re.compile(
     r"\b(?:exclude|skip|without|keep|preserve|no|(?:do not|don't) (?:use|modify|change))"
@@ -152,8 +173,8 @@ def _score(text: str, item: Technique) -> int:
 
 def _advice(item, fields):
     result = {key: getattr(item, key) for key in ("domain", "term", "action", "check", "source")}
-    if item in fields:
-        result["source_fields"] = list(fields[item])
+    if _definition(item) in fields:
+        result["source_fields"] = list(fields[_definition(item)])
     return result
 
 
@@ -169,14 +190,14 @@ def expert_prompt(request: str, domain: str, techniques: Iterable[Technique], *,
     if any(_SKIP.search(rule) for rule in constraints):
         return {}
     non_goals = tuple(map(_normalized, selection.non_goals))
-    fields = dict(selection.field_matches)
+    fields = {_definition(item): names for item, names in selection.field_matches}
     allowed = {domain, *supporting_domains}
     matches = []
     for item in techniques:
         if item.domain not in allowed:
             continue
         score = _score(text, item)
-        if score < 0 or (not score and item not in fields):
+        if score < 0 or (not score and _definition(item) not in fields):
             continue
         if any(_score(goal, item) for goal in non_goals) or any(_score(rule, item) < 0 for rule in constraints):
             continue
