@@ -128,6 +128,21 @@ class CatalogExportTests(unittest.TestCase):
 
 
 class ModuleVocabularyTests(unittest.TestCase):
+    def test_decimal_arithmetic_needs_quant_and_a_precision_request(self):
+        mission = {"mission": "정수와 실수의 수치 정밀도 오류를 진단해"}
+        self.assertFalse(preview_planning_prompt(mission)["guidance"])
+        for text in (mission["mission"], "Verify numeric precision loss", "십진수 비교를 검토해"):
+            with self.subTest(text=text):
+                preview = preview_planning_prompt({"mission": text}, supporting_domains=("quant",))
+                item, = preview["guidance"]["techniques"]
+                self.assertEqual(item["term"], "Decimal Arithmetic")
+                self.assertIn("증감 방향", item["action"])
+                self.assertIn("반올림", item["check"])
+        for text in ("십진수 비교는 제외해", "정수 수량을 비교해", "Show decimal precision error"):
+            with self.subTest(text=text):
+                preview = preview_planning_prompt({"mission": text}, supporting_domains=("quant",))
+                self.assertFalse(preview["guidance"])
+
     def test_module_handoffs_do_not_imply_a_financial_method(self):
         for request, expected in (
             ("공통 코어와 기획·퀀트·수집 모듈 연동 개선", {"Interface Contract", "Source Capture"}),

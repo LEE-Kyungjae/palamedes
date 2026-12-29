@@ -306,9 +306,11 @@ python3 -m palamedes planning-brief --mission "$run/mission.json" \
 
 ### Combining shared and module catalogs
 
-Planning and collection each have five built-in techniques. Quant has three.
+Planning and collection each have five built-in techniques. Quant has four.
 For instance, Planning can compare alternatives with [Decision Analysis](https://www.nasa.gov/reference/6-8-decision-analysis/).
 Quant can check training and forecast windows with [Time Series Cross-Validation](https://otexts.com/fpp3/toolbox.html#sec-tscv).
+For precision errors, use [Decimal Arithmetic](https://docs.python.org/3/library/decimal.html)
+to check the difference and its sign.
 Collection can compare file bytes with the original [fixity record](https://www.dpconline.org/handbook/technical-solutions-and-tools/fixity-and-checksums)
 and [identify duplicate deliveries](https://spark.apache.org/docs/latest/streaming/apis-on-dataframes-and-datasets.html#streaming-deduplication)
 without dropping corrections. The selected instructions describe what to check.
@@ -838,11 +840,53 @@ palamedes quant-verify --input input.json --report report.json --export-evidence
 palamedes quant-verify --input input.json --report report.json --evidence pair.json
 ```
 
-Pass only `pair.json` to `planning-brief --evidence`. To check an existing plan,
+To share just the claims, pass `pair.json` to `planning-brief --evidence`. To check an existing plan,
 run `planning-verify` with its generation, receipt and `--evidence pair.json`.
 The planner checks the source receipts in order. Different cutoffs can select
 the same pair, so keep the Quant input and report to verify the cutoff.
 All output paths must be new. Duplicate JSON keys are rejected.
+
+### Binding a plan to the comparison cutoff and calculation
+
+Two cutoffs can select the same claims. To distinguish them in Planning, first
+confirm permission to share the metric, subject, unit, currency, two event times
+and values, evidence IDs, cutoff, difference, direction, comparison receipt ID
+and limitations with the planning model. Keep the private input and report on
+the Quant host.
+
+The first command replays the comparison and checks both claims in order before
+writing the context. The second checks that file. Send `pair.json` and
+`calculation.json` together to the planning host. The third command previews
+the inputs and call budget for `mission.json` without contacting a model.
+
+```sh
+palamedes quant-verify --input input.json --report report.json --evidence pair.json \
+  --export-context calculation.json
+palamedes quant-verify --input input.json --report report.json --evidence pair.json \
+  --context-file calculation.json
+palamedes prompt-preview --mission mission.json --evidence pair.json --context-file calculation.json \
+  --expert-domain quant --expert-depth 2 --planning-stage direction > preview.json
+```
+
+The first command below calls the model. It stops before that call if the
+previewed inputs or options have changed. Planning verification checks the
+original claims and context. To recheck the arithmetic, repeat the second
+`quant-verify` command above on the Quant host.
+
+```sh
+palamedes planning-brief --mission mission.json --evidence pair.json --context-file calculation.json \
+  --expert-domain quant --expert-depth 2 --planning-stage direction --expect-preview preview.json \
+  --output generation.json > receipt.json
+palamedes planning-verify --mission mission.json --generation generation.json --receipt receipt.json \
+  --evidence pair.json --context-file calculation.json
+```
+
+In Python, use `palamedes_sdk.quant_planning.comparison_context(result, samples,
+evidence=pair, **query)` as the `context` for preview, generation and verification.
+Keep `pair` as the evidence. Measurements are decimal strings. Export stops if
+the context would exceed 50,000 characters. Check both `inputs_checked` and
+`context_checked` in the verification result. Only the source claims count as
+`observed`.
 
 ### Citing several sources in a plan
 
