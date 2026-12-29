@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 from math import isfinite
+import re
 from typing import Callable, Optional, Union
 
 from palamedes_observe import fingerprint
@@ -36,6 +37,22 @@ def _ids(values):
     return bool(values) and all(isinstance(key, str) and key.strip() for key in values)
 
 
+def _check_names(names):
+    return (bool(names) and all(isinstance(n, str) and re.fullmatch(r"[a-z][a-z0-9_.-]*", n) for n in names)
+            and len(names) == len(set(names)))
+
+
+@dataclass(frozen=True)
+class InputChecks:
+    """Stable names of checks the host completed, without its raw verification report."""
+
+    names: tuple[str, ...]
+
+    def __post_init__(self):
+        if not isinstance(self.names, tuple) or not _check_names(self.names):
+            raise ValueError("Invalid input check names")
+
+
 def _observation(output, fields, evidence_ids):
     if (not isinstance(fields, (list, tuple)) or len(fields) != 2
             or not _ids(fields) or fields[0] == fields[1]):
@@ -54,6 +71,8 @@ def _verified(receipt):
             and (receipt["parent_id"] is None or _ids((receipt["parent_id"],)))
             and _ids(tuple(receipt.get(key) for key in (
                 "domain", "version", "input_id", "request_id", "guidance_id", "output_id")))
+            and ("input_checks" not in receipt or (
+                isinstance(receipt["input_checks"], list) and _check_names(receipt["input_checks"])))
             and isinstance(receipt.get("evidence_ids"), list) and _ids(receipt["evidence_ids"]))
 
 
@@ -82,7 +101,7 @@ class Module:
     supporting_domains: tuple[str, ...] = ()
     observation_fields: Optional[tuple[str, str]] = None
     consumes_observation: bool = False
-    check_input: Optional[Callable[[dict], Optional[bool]]] = None
+    check_input: Optional[Callable[[dict], Optional[Union[bool, InputChecks]]]] = None
 
     def __post_init__(self):
         if not _ids((self.domain, self.version)):
@@ -216,7 +235,9 @@ def run_module(module: Module, request: str, inputs: dict, *,
         receipt["input_id"] = fingerprint(snapshot)
         if module.check_input is not None:
             verdict = module.check_input(deepcopy(snapshot))
-            if verdict is not None and verdict is not True:
+            if isinstance(verdict, InputChecks):
+                receipt["input_checks"] = list(verdict.names)
+            elif verdict is not None and verdict is not True:
                 raise ValueError("Module input rejected")
         guidance = expert_prompt(request, module.domain, module.techniques, enabled=enabled,
                                  supporting_domains=module.supporting_domains)

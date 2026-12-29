@@ -106,6 +106,57 @@ draft and `selected` identifies the accepted prompt. The verifier can also read
 version 1 receipts, which lack per-stage fingerprints. Retaining a term alone
 does not show that the plan applies it correctly.
 
+### Checking a delivered file
+
+The [host integration test](../tests/integration_stored_capture.py) uses a
+temporary directory, DataGround's reader and synthetic data. Use Python 3.11+,
+PyMongo and the investment dependencies. Set `PYTHONPATH` to include the
+Palamedes checkout, DataGround's `api` and `api/app/services`, and the
+investment repository's `src`.
+
+The following example uses a JSON file with registered fields. Supply the
+storage connection and field selectors from the host registry. Pass JSON
+objects with string IDs and timestamps that include a time zone.
+
+```python
+from functools import partial
+from app.services.artifact_json_preview import field_selection
+from app.services.stored_artifact_reader import ReadBudget, StoredArtifactReader
+from capture_evidence_verifier import verify_capture_artifact_link
+from investment_intelligence.adapters.dataground import DataGroundEvidenceAdapter
+from palamedes_sdk.dataground_artifacts import StoredArtifactCheck, bind_file_delivery
+from palamedes_sdk.evidence_modules import capture_to_quant
+
+reader = StoredArtifactReader(connection)
+check = StoredArtifactCheck(
+    partial(reader.verify, budget=ReadBudget()),
+    partial(field_selection, registered_fields),
+)
+result = capture_to_quant(
+    capture, bind_file_delivery(artifact, delivery), row, cutoff=decision_time,
+    verify_link=verify_capture_artifact_link, from_capture=DataGroundEvidenceAdapter.from_capture,
+    record=receipts.append, stored_artifact=check, capture_record=original_record,
+)
+```
+
+DataGround hashes the full record before staging. Pass that exact record as
+`capture_record` when `content_hash` covers the record. Palamedes verifies its
+digest and the selected manifest entry separately. Only the file reference goes
+to the link checker, without the record hash. A negative link verdict always
+stops conversion. Omit `capture_record` when `content_hash` covers the file itself.
+
+Delivery metadata requires a delivered file with a name, positive byte count,
+URI, SHA-256 and `metadata_committed_at`. The reader runs after time and usage
+checks. Quant uses the later of collection and delivery commit. For JSON,
+register selectors for `symbol`, `claim`, `event_time`, `known_at` and any supplied
+value, unit, currency, revision and citation anchor. If the reader cannot verify
+the selected row, conversion stops. For other files omit the field selector.
+
+The receipt lists completed `input_checks`. Checking bytes alone cannot confirm
+a claim in a document. A field match establishes agreement with the stored
+record. It cannot establish the truth of the source. Planning receives no file
+previews, storage paths or connection settings through the observation.
+
 ### Checking a licensed source
 
 Before conversion, the Quant module checks the selected artifact, row index,

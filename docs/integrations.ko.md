@@ -99,6 +99,55 @@ python3 palamedes.py planning-verify --mission "$run/plan/mission.json" \
 버전 1 기록도 읽을 수 있지만 단계별 지문은 없습니다. 원어가 남아 있는지만으로는
 기획안이 해당 기법을 올바르게 적용했는지 판단할 수 없습니다.
 
+### 전달된 원본 파일 확인
+
+[호스트 연동 검사](../tests/integration_stored_capture.py)는 임시 폴더에 합성 자료를
+만들고 DataGround 리더로 읽습니다. Python 3.11 이상과 PyMongo, 투자 커널의 의존
+패키지가 필요합니다. `PYTHONPATH`에 Palamedes 저장소, DataGround의 `api`와
+`api/app/services`, 투자 저장소의 `src`를 포함하세요.
+
+아래 예제는 등록된 필드가 있는 JSON 파일을 확인합니다. 저장소 연결 정보와 필드
+선택자는 호스트에 등록된 값을 씁니다. JSON 객체를 전달할 때 ID는 문자열로,
+시각은 시간대를 포함해 표기합니다.
+
+```python
+from functools import partial
+from app.services.artifact_json_preview import field_selection
+from app.services.stored_artifact_reader import ReadBudget, StoredArtifactReader
+from capture_evidence_verifier import verify_capture_artifact_link
+from investment_intelligence.adapters.dataground import DataGroundEvidenceAdapter
+from palamedes_sdk.dataground_artifacts import StoredArtifactCheck, bind_file_delivery
+from palamedes_sdk.evidence_modules import capture_to_quant
+
+reader = StoredArtifactReader(connection)
+check = StoredArtifactCheck(
+    partial(reader.verify, budget=ReadBudget()),
+    partial(field_selection, registered_fields),
+)
+result = capture_to_quant(
+    capture, bind_file_delivery(artifact, delivery), row, cutoff=decision_time,
+    verify_link=verify_capture_artifact_link, from_capture=DataGroundEvidenceAdapter.from_capture,
+    record=receipts.append, stored_artifact=check, capture_record=original_record,
+)
+```
+
+DataGround가 스테이징 전에 레코드 전체로 `content_hash`를 만들었다면 당시 레코드를
+그대로 `capture_record`에 넘깁니다. Palamedes는 레코드 지문과 파일 목록에 등록된
+체크섬을 따로 검증합니다. 연결 검사에는 레코드 지문을 뺀 파일 참조 정보를 넘기며,
+검사가 실패하면 변환을 중단합니다. `content_hash`가 파일의 지문이면
+`capture_record`를 생략합니다.
+
+전달 기록에는 전달 완료 상태, 파일명, 양수인 바이트 수, URI, SHA-256,
+`metadata_committed_at`이 필요합니다. 시각과 이용 범위를 검사한 뒤에만 리더를
+호출합니다. Quant는 수집 시각과 전달 기록 확정 시각 중 늦은 쪽을 사용합니다.
+JSON은 `symbol`, `claim`, `event_time`, `known_at`과 입력에 있는 값, 단위, 통화,
+수정본, 인용 위치의 선택자를 등록합니다. 선택한 행을 검증할 수 없으면 변환을
+중단합니다. 다른 파일은 필드 선택자를 생략합니다.
+
+실행 기록의 `input_checks`에 통과한 검사 이름이 남습니다. 파일 바이트가 일치해도
+문서 속 주장의 진위는 알 수 없습니다. 필드 검사는 저장한 행과의 일치 여부까지만
+확인합니다. 관찰을 전달할 때 원본 미리보기, 저장 경로, 연결 설정은 기획에 보내지 않습니다.
+
 ### 이용권이 필요한 자료
 
 Quant 모듈은 변환 전에 선택한 원본과 행 번호, 스테이징 위치, 시각 순서를 대조합니다.
