@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
 import json
 from pathlib import Path
 
 from palamedes_observe import fingerprint
 from palamedes_planning_brief import generate_planning_brief, write_generation
+from palamedes_sdk.capture_reference import capture_for_quant, quant_from_reference
 from palamedes_sdk.evidence_modules import capture_to_quant
-from palamedes_sdk.modules import Observation
+from palamedes_sdk.local_files import read_json_object, write_new_json
+from palamedes_sdk.modules import Observation, Outcome
 
 
-def collect(output: Path, cutoff: str) -> None:
-    # Only this host needs DataGround and the investment package.
-    from capture_evidence_verifier import verify_capture_artifact_link
-    from investment_intelligence.adapters.dataground import DataGroundEvidenceAdapter
+def _sample():
     from provenance import apply_standard_provenance
 
     raw = {"symbol": "COPPER", "value": 100, "unit": "tonne"}
@@ -35,12 +35,53 @@ def collect(output: Path, cutoff: str) -> None:
         "captured_at": "2026-01-03T00:05:00Z", "content_hash": checksum,
         "artifact_manifest": [artifact],
     }
+    return capture, artifact, row
+
+
+def collect(output: Path, cutoff: str) -> None:
+    from capture_evidence_verifier import verify_capture_artifact_link
+    from investment_intelligence.adapters.dataground import DataGroundEvidenceAdapter
+
     receipts = []
     outcome = capture_to_quant(
-        capture, artifact, row, cutoff=cutoff, verify_link=verify_capture_artifact_link,
+        *_sample(), cutoff=cutoff, verify_link=verify_capture_artifact_link,
         from_capture=DataGroundEvidenceAdapter.from_capture, record=receipts.append,
     )
     write_generation(output, outcome.export_observation(parents=receipts[:-1]))
+
+
+def capture(private: Path, reference: Path) -> None:
+    from capture_evidence_verifier import verify_capture_artifact_link
+
+    # Synthetic data only. Keep the snapshot and its receipt inside a trusted host.
+    private.mkdir(mode=0o700)
+    receipts = []
+
+    def store(identity, source, row):
+        write_new_json(private / f"{identity}.json", {"source": asdict(source), "row": row})
+
+    message = capture_for_quant(*_sample(), verify_link=verify_capture_artifact_link,
+                                record=receipts.append, store=store)
+    write_new_json(reference, message)
+
+
+def quant(private: Path, reference: Path, output: Path, cutoff: str) -> None:
+    from investment_intelligence.adapters.dataground import DataGroundEvidenceAdapter
+
+    def resolve(identity):
+        saved = read_json_object(private / f"{identity}.json")
+        source = saved.get("source")
+        if (set(saved) != {"source", "row"} or not isinstance(source, dict)
+                or set(source) != {"receipt", "receipt_id", "output"}):
+            raise ValueError("Invalid private capture snapshot")
+        return Outcome(**source), saved["row"]
+
+    receipts = []
+    outcome, parent = quant_from_reference(
+        read_json_object(reference), resolve=resolve, cutoff=cutoff,
+        from_capture=DataGroundEvidenceAdapter.from_capture, record=receipts.append,
+    )
+    write_generation(output, outcome.export_observation(parents=[parent]))
 
 
 class FixedPlanner:
@@ -86,7 +127,7 @@ class FixedPlanner:
 
 
 def plan(source: Path, directory: Path) -> None:
-    observation = Observation.from_dict(json.loads(source.read_text(encoding="utf-8")))
+    observation = Observation.from_dict(read_json_object(source))
     observation.checked_observation("quant")
     mission = {"mission": "Define the decision gate for data lineage in an inventory backtest."}
     domains = ("collection", "quant")
@@ -109,7 +150,14 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     producer = commands.add_parser("collect")
     producer.add_argument("output", type=Path)
-    producer.add_argument("--cutoff", default="2026-01-03T00:05:00Z")
+    collector = commands.add_parser("capture")
+    investor = commands.add_parser("quant")
+    for command in (collector, investor):
+        command.add_argument("private", type=Path)
+        command.add_argument("reference", type=Path)
+    investor.add_argument("output", type=Path)
+    for command in (producer, investor):
+        command.add_argument("--cutoff", default="2026-01-03T00:05:00Z")
     consumer = commands.add_parser("plan")
     consumer.add_argument("source", type=Path)
     consumer.add_argument("directory", type=Path)
@@ -117,6 +165,10 @@ def main() -> None:
     try:
         if args.command == "collect":
             collect(args.output, args.cutoff)
+        elif args.command == "capture":
+            capture(args.private, args.reference)
+        elif args.command == "quant":
+            quant(args.private, args.reference, args.output, args.cutoff)
         else:
             plan(args.source, args.directory)
     except (ValueError, OSError, ImportError) as exc:

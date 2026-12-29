@@ -181,6 +181,8 @@ class Module:
     # Existing single-observation consumers expect a mapping. Lists require an explicit opt-in.
     consumes_observation_set: bool = False
     source_policy: Optional[SourcePolicy] = None
+    # Only full-output consumers may compare the direct receipt to its private output.
+    check_parent: Optional[Callable[[dict, dict], Optional[bool]]] = None
 
     def __post_init__(self):
         if not _ids((self.domain, self.version)):
@@ -201,6 +203,11 @@ class Module:
             raise ValueError("Expected a boolean observation policy")
         if self.consumes_observation and self.consumes_observation_set:
             raise ValueError("Choose either one observation or an observation set")
+        if self.check_parent is not None:
+            if not callable(self.check_parent):
+                raise TypeError("Parent check must be callable")
+            if not self.upstream_domain or self.consumes_observation or self.consumes_observation_set:
+                raise ValueError("Parent check requires a full upstream outcome")
         if not callable(self.execute) or not callable(self.verify):
             raise TypeError("Module requires execution and verification callbacks")
         if self.check_input is not None and not callable(self.check_input):
@@ -414,6 +421,10 @@ def run_module(module: Module, request: str, inputs: dict, *,
             consumes_observation=module.consumes_observation,
             consumes_observation_set=module.consumes_observation_set, source_policy=module.source_policy,
         )
+        if module.check_parent is not None:
+            verdict = module.check_parent(deepcopy(parent.receipt), deepcopy(snapshot["upstream"]))
+            if verdict is not None and verdict is not True:
+                raise ValueError("Module parent rejected")
         if prepared_prompt is not None:
             if not enabled:
                 raise ValueError("Cannot use a reviewed prompt when guidance is disabled")
