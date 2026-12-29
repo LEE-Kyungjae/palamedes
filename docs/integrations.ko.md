@@ -277,7 +277,7 @@ python3 -m palamedes planning-brief --mission "$run/mission.json" \
 
 ### 공통 용어표와 모듈 용어표 함께 쓰기
 
-기획에는 기법 5개, Quant에는 3개, 수집에는 4개가 내장돼 있습니다.
+기획에는 기법 5개, Quant에는 3개, 수집에는 5개가 내장돼 있습니다.
 기획은 [대안 비교](https://www.nasa.gov/reference/6-8-decision-analysis/)에 쓸 기준을 정하고,
 Quant는 [시계열 교차 검증](https://otexts.com/fpp3/toolbox.html#sec-tscv)으로 학습 구간과 예측 기간을 대조하도록 안내합니다.
 수집은 [원본 무결성](https://www.dpconline.org/handbook/technical-solutions-and-tools/fixity-and-checksums)을 확인하고
@@ -511,6 +511,52 @@ python3 palamedes.py planning-verify --generation generation.json \
 `summarize_module_prompt(module, request, packet, outcome=result)`로 검토와 실행 결과의
 연결을 확인하세요. `outcome`을 생략하면 프롬프트만 검증합니다. 모듈의 검토 기록에는
 호출별 사용량과 재개 여부가 없어 검토 단계만 표시합니다.
+
+### 저장소 대조 결과를 기획 근거로 쓰기
+
+DataGround의 수집 호스트에서 `airflow/dags/utils`를 Python 경로에 추가하고 실제
+파일 목록과 등록 내역을 대조합니다. 아래 코드에는 같은 실행에서 얻은 목록, 출처 ID,
+실행 ID와 시간대가 있는 검사 시각을 넘기세요. [연동 검사](../tests/integration_storage_reconciliation.py)는
+임시 파일로 이 과정을 재현합니다.
+
+```python
+from pathlib import Path
+from storage_contract import assess_storage_reconciliation
+from palamedes_sdk.local_files import write_new_json
+from palamedes_sdk.storage_reconciliation import storage_snapshot
+
+assessment = assess_storage_reconciliation(
+    inventory, delivered_manifest_ids=delivered, known_record_ids=known,
+    corrupt_manifest_ids=corrupt, partial_file_count=partial,
+)
+snapshot = storage_snapshot(assessment, source_id=source_id, run_id=run_id, checked_at=checked_at)
+write_new_json(Path("storage.json"), snapshot)
+```
+
+`storage.json`은 호스트에 보관합니다. 파일 경로나 이상 사례 표본은 저장하지 않습니다.
+모니터링 화면의 요약에는 전체 대조에 필요한 항목이 빠질 수 있습니다. 예를 들어
+`orphan_delivered_manifest_count`가 없을 때 표본 수나 0으로 채우면 안 됩니다.
+
+첫 명령은 합계와 상태의 일치 여부, 기준 시각까지 검사 결과가 나왔는지 확인합니다.
+집계 공유를 승인한 경우에만 다음 명령으로 인용을 내보내세요. 재검증할 때는 원래의
+스냅샷과 기준 시각을 사용합니다.
+
+```bash
+cutoff=2026-01-03T00:00:00Z
+python3 -m palamedes storage-verify --input storage.json --cutoff "$cutoff"
+python3 -m palamedes storage-verify --input storage.json --cutoff "$cutoff" \
+  --export-evidence counts.json
+python3 -m palamedes storage-verify --input storage.json --cutoff "$cutoff" \
+  --evidence counts.json
+python3 -m palamedes prompt-preview --mission mission.json --expert-domain collection \
+  --evidence counts.json --evidence-from collection storage-reconciliation/1
+```
+
+파일 등록이 진행 중이면 상태는 `reconciling`입니다. 이때도 누락, 손상과 중복 수를
+따로 확인하세요. `counts_checked`는 합계와 상태가 일치한다는 뜻입니다. 파일 내용과
+호스트 신원은 별도로 확인해야 합니다. 기획에 Quant의 행 관찰도 인용하려면
+`--evidence observation.json --evidence-from quant 2`를 추가합니다.
+저장 파일 검증을 거친 Quant의 버전은 3입니다. 집계는 개별 행의 출처를 증명하지 않습니다.
 
 ### 전달된 원본 파일 확인
 

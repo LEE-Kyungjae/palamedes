@@ -290,7 +290,7 @@ python3 -m palamedes planning-brief --mission "$run/mission.json" \
 
 ### Combining shared and module catalogs
 
-Planning has five built-in techniques, Quant has three and collection has four.
+Planning and collection each have five built-in techniques. Quant has three.
 For instance, Planning can compare alternatives with [Decision Analysis](https://www.nasa.gov/reference/6-8-decision-analysis/).
 Quant can check training and forecast windows with [Time Series Cross-Validation](https://otexts.com/fpp3/toolbox.html#sec-tscv).
 Collection can compare file bytes with the original [fixity record](https://www.dpconline.org/handbook/technical-solutions-and-tools/fixity-and-checksums)
@@ -541,6 +541,54 @@ The `review_summary` omits the text of the prompt and critiques.
 Other hosts can call `summarize_module_prompt(module, request, packet, outcome=result)`
 from `palamedes_sdk.review_summary`. Omit `outcome` to verify only the prompt.
 Module packets record the stages without per-call usage or resume information.
+
+### Citing a storage reconciliation in a plan
+
+On the DataGround host, include `airflow/dags/utils` on the Python path.
+Use the inventory, manifest sets, database IDs, source ID, run ID and zoned
+check time from the same run. The [host test](../tests/integration_storage_reconciliation.py)
+uses temporary files.
+
+```python
+from pathlib import Path
+from storage_contract import assess_storage_reconciliation
+from palamedes_sdk.local_files import write_new_json
+from palamedes_sdk.storage_reconciliation import storage_snapshot
+
+assessment = assess_storage_reconciliation(
+    inventory, delivered_manifest_ids=delivered, known_record_ids=known,
+    corrupt_manifest_ids=corrupt, partial_file_count=partial,
+)
+snapshot = storage_snapshot(assessment, source_id=source_id, run_id=run_id, checked_at=checked_at)
+write_new_json(Path("storage.json"), snapshot)
+```
+
+Keep `storage.json` private. The snapshot omits paths and anomaly samples.
+A monitoring summary can omit required fields such as
+`orphan_delivered_manifest_count`. Never substitute zero or a sample size.
+
+The first command checks the counts, status and cutoff. Export a citation
+only after the host approves sharing the aggregates. Use the original
+snapshot and cutoff when checking a saved citation.
+
+```bash
+cutoff=2026-01-03T00:00:00Z
+python3 -m palamedes storage-verify --input storage.json --cutoff "$cutoff"
+python3 -m palamedes storage-verify --input storage.json --cutoff "$cutoff" \
+  --export-evidence counts.json
+python3 -m palamedes storage-verify --input storage.json --cutoff "$cutoff" \
+  --evidence counts.json
+python3 -m palamedes prompt-preview --mission mission.json --expert-domain collection \
+  --evidence counts.json --evidence-from collection storage-reconciliation/1
+```
+
+While files await registration, the status is `reconciling` even if other
+anomalies exist. Inspect missing, corrupt and duplicate counts separately.
+`counts_checked` means the status and totals agree. The host must still verify
+file contents and the source of the assessment. Add
+`--evidence observation.json --evidence-from quant 2` to cite a Quant row as
+well. For a stored-file check, use Quant version 3. The aggregate cannot
+establish the provenance of an individual row.
 
 ### Checking a delivered file
 

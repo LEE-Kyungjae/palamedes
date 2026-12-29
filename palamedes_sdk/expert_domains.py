@@ -82,6 +82,13 @@ COLLECTION = (
               "출처와 레코드 식별자, 수정 버전을 기준으로 같은 자료의 재전송을 구분한다",
               "같은 버전을 다시 받아도 한 번만 집계하고 정정본은 따로 남는지 확인한다",
               "https://spark.apache.org/docs/latest/streaming/apis-on-dataframes-and-datasets.html#streaming-deduplication"),
+    Technique("collection", "Storage Reconciliation",
+              "저장소 대조|수집 파일 대조|파일과 DB 대조|파일과 메타데이터 대조|미등록 파일|누락 파일 대조|"
+              "archive reconciliation|unmanifested files|orphaned manifests",
+              "저장 경로별 파일과 등록 내역을 대조하고 DB의 고유 레코드 수와 파일 수를 구분한다",
+              "미등록 파일, 파일이 없는 등록 내역, 누락 레코드, 중복 경로, 부분 파일과 손상을 따로 센다. "
+              "개별 자료를 사용할 때는 해당 원본을 다시 확인한다",
+              "DataGround airflow/dags/utils/storage_contract.py#assess_storage_reconciliation"),
 )
 
 
