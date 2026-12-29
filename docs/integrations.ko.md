@@ -246,7 +246,8 @@ python3 -m palamedes prompt-preview --module quant --request-file "$run/request.
 한도가 7이면 검토를 시작할 수 있습니다. 보정과 재검토까지는 총 8회가 필요해서
 `calls.can_cover_repair`가 거짓입니다. 보정 단계 자체가 없는 경우 이 값은
 `null`입니다. 한도가 부족해도 미리보기는 결과를 출력합니다. `calls.can_start`는
-호출 수만 따집니다. 저장된 검토 단계와 모델 접속 여부는 검사하지 않습니다.
+호출 수만 따집니다. `--resume-review`를 지정하면 저장한 검토 단계도 검사합니다.
+모델에 접속하지는 않습니다.
 
 수집과 Quant는 각각 자기 분야의 기법만 고릅니다. 별도 분야는 `--expert-catalog`로
 불러와 `--module`에 해당 분야 이름을 지정하세요. 모델을 쓰는 후속 업무가 있다면
@@ -465,7 +466,38 @@ Python에서 모듈 미리보기와 검토에는 `diagnostic=True`, 기획에는
 `review_resume.reused_calls`와 `review_resume.new_calls`를 확인하세요.
 응답을 받지 못했거나 형식 오류로 저장하지 못한 호출의 과금은 제공자 기록으로 확인합니다.
 
+먼저 `prompt-preview`에 같은 검토 파일을 넘기면 남은 호출 수를 확인할 수 있습니다.
+아래 예제는 기본 모델 설정으로 깊이 2에서 첫 평가(D6)까지 진행한 경우입니다.
+공급자나 모델을 지정했다면 `--provider`, `--model`과 접속 설정도 같은 값으로 맞추세요.
+
+```sh
+python3 -m palamedes prompt-preview --mission mission.json --expert-depth 2 \
+  --resume-review review/04-D6.json --max-calls 7
+```
+
+| D6 결과 | 재사용 | 남은 검토 | 기획 포함 새 호출 | 전체 최소 호출 | 한도 7회에서 재개 |
+| --- | ---: | --- | ---: | ---: | --- |
+| 통과 | 4 | 없음 | 2 | 6 | 가능 |
+| 보정 필요 | 4 | D7, D6b | 4 | 8 | 불가 |
+
+`calls.minimum`과 `calls.with_repair`는 재사용한 단계를 포함합니다.
+`review_resume`에 재사용할 단계(`reused_stages`), 남은 필수 단계(`pending_stages`),
+첫 평가 결과에 따라 추가할 단계(`optional_stages`)가 표시됩니다. 기획 초안과 수정은
+`minimum_new_calls`와 `maximum_new_calls`에 포함됩니다. 이 값은 한도를 늘리기 전에
+확인할 수 있습니다. 한도를 바꿨다면 새 한도로 다시 미리보세요.
+
+미리보기 JSON을 `planning-brief --expect-preview`에 넘길 때 같은 `--resume-review`
+파일을 지정합니다. 다른 검토 기록을 넣거나 파일을 생략하면 실행이 중단됩니다.
+처음부터 실행할 때 만든 미리보기는 재개할 파일을 지정하지 않습니다.
+Python에서는 `preview_planning_prompt`에 `resume_review`와 `provider`를 함께 넘기세요.
+미리보기는 공급자 설정을 대조하고 저장된 단계만 재검사합니다.
+
 ### 다른 모듈에서 전문 기법 검토하기
+
+수집과 Quant에서는 `preview_module_prompt(module, request, depth=2, resume=saved[-1])`로
+검토 기록을 확인합니다. CLI에서는 `--resume-review`와 함께 원래 모듈의
+`--module-version`을 지정하세요. 예를 들어 메타데이터를 사용한 Quant 2 검토라면
+`--module quant --module-version 2`를 씁니다. 요청 파일의 마지막 줄바꿈도 원문에 포함됩니다.
 
 호스트가 공유해도 되는 요청문과 `invoke(stage, payload)` 함수를 준비합니다. 함수는
 각 단계에 새 문맥을 사용하고 JSON 객체를 반환합니다. `verify_link`, `capture`,

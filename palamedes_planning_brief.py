@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Union
 
 from palamedes_sdk.expert_catalog import read_catalogs
-from palamedes_sdk.expert_review import preview_module_prompt, run_prompt_review
+from palamedes_sdk.expert_review import _preview_resume, preview_module_prompt, run_prompt_review
 from palamedes_sdk.review_summary import _planning_review_summary
 from palamedes_sdk.planning_checks import planning_status, record_planning_checks, verify_planning_checks
 from palamedes_sdk.expert_domains import (
@@ -255,8 +255,9 @@ def preview_planning_prompt(
     plan_scale: str = "auto", planning_stage: str = "approval", context: str = "",
     evidence: Optional[Union[Outcome, Observation, ObservationSet]] = None,
     source_policy: Optional[SourcePolicy] = None, bind_inputs: bool = False,
+    resume_review: Optional[dict] = None, provider: Any = None,
 ) -> dict:
-    """Check planning inputs, technique selection and the call budget for a fresh run."""
+    """Check inputs, technique selection and the budget, optionally replaying a provider-bound review."""
     if not isinstance(mission_record, dict) or not mission_record:
         raise ValueError("mission record must be a non-empty object")
     if plan_scale not in PLAN_SCALES or planning_stage not in PLAN_STAGES:
@@ -267,7 +268,7 @@ def preview_planning_prompt(
         raise ValueError("Expected a boolean input binding option")
     # Keep the original preview shape for callers interested only in selection and cost.
     binding = {}
-    if (bind_inputs or evidence is not None or source_policy is not None or context
+    if (bind_inputs or resume_review is not None or evidence is not None or source_policy is not None or context
             or plan_scale != "auto" or planning_stage != "approval"):
         inputs = _planning_inputs(mission_record, plan_scale, planning_stage, context, expert_depth,
                                   max_calls, expert_term_limit, expert_diagnostic)
@@ -280,6 +281,12 @@ def preview_planning_prompt(
         max_calls=max_calls, selection=planning_selection(mission), term_limit=expert_term_limit,
         diagnostic=expert_diagnostic,
     )
+    if resume_review is not None:
+        state, _ = _review_resume(resume_review)
+        scope = _review_scope(provider, mission_record, plan_scale, planning_stage, context, snapshot.get("upstream"))
+        report = _preview_resume(report, json.dumps(mission, ensure_ascii=False, sort_keys=True), state, scope)
+        # Bind the outer checkpoint, which also covers planning usage.
+        report["review_resume"]["checkpoint_id"] = resume_review["checkpoint_id"]
     return {**report, **binding}
 
 
@@ -653,15 +660,32 @@ def _expert_options(args, domain):
     return depth, domains, techniques
 
 
+def _planning_provider(args):
+    return provider_from_config(
+        args.provider or "codex", args.model or "",
+        base_url=args.provider_base_url or "", api_key_env=args.provider_api_key_env or "",
+    )
+
+
 def cmd_prompt_preview(args: Any) -> None:
     if (args.module == "planning") != (args.mission is not None):
         raise ValueError("Use --mission for planning and --request-file for other modules")
+    resume_path = getattr(args, "resume_review", None)
+    version = getattr(args, "module_version", None)
+    if version is not None and (args.module == "planning" or resume_path is None):
+        raise ValueError("--module-version requires a non-planning review checkpoint")
+    if (args.module != "planning" or resume_path is None) and any(
+        getattr(args, key, None) is not None for key in ("provider", "model", "provider_base_url", "provider_api_key_env")
+    ):
+        raise ValueError("Provider options require a planning review checkpoint")
     bind = getattr(args, "bind_inputs", False) or any(
         getattr(args, key, None) is not None for key in
         ("evidence", "evidence_from", "require_evidence_domain", "context_file", "plan_scale", "planning_stage")
     )
     if args.module == "planning":
         mission, options, _ = _planning_command(args)
+        if resume_path is not None:
+            options.update(resume_review=_read_object(resume_path), provider=_planning_provider(args))
         result = preview_planning_prompt(mission, bind_inputs=bind, **options)
     else:
         if bind:
@@ -675,6 +699,7 @@ def cmd_prompt_preview(args: Any) -> None:
             PromptProfile(args.module, techniques, domains), request, depth=depth, max_calls=args.max_calls,
             term_limit=getattr(args, "expert_term_limit", None),
             diagnostic=getattr(args, "expert_diagnostic", False),
+            resume=_read_object(resume_path) if resume_path is not None else None, module_version=version,
         )
     print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
 
@@ -771,11 +796,21 @@ def cmd_planning_brief(args: Any) -> None:
     receipts = []
     policy = options["source_policy"]
     expected = getattr(args, "expect_preview", None)
+    resume_path = getattr(args, "resume_review", None)
+    resume = _read_object(resume_path) if resume_path is not None else None
+    provider = None
     if expected is not None:
         preview = preview_planning_prompt(mission, bind_inputs=True, **options)
         saved = _read_object(expected)
         if "input_id" not in saved:
             raise ValueError("The expected preview needs an input ID. Run prompt-preview with --bind-inputs")
+        if "review_resume" in saved:
+            replay = saved["review_resume"]
+            if (resume is None or not isinstance(replay, dict)
+                    or replay.get("checkpoint_id") != resume.get("checkpoint_id")):
+                raise ValueError("Review checkpoint differs from the expected preview")
+            provider = _planning_provider(args)
+            preview = preview_planning_prompt(mission, resume_review=resume, provider=provider, **options)
         if _fingerprint(preview) != _fingerprint(saved):
             raise ValueError("Planning inputs or guidance differ from the expected preview")
     elif policy is not None:
@@ -783,14 +818,8 @@ def cmd_planning_brief(args: Any) -> None:
         evidence = options["evidence"]
         direct = evidence.observations if isinstance(evidence, ObservationSet) else (evidence,)
         policy.require(tuple(item.receipt for item in direct if item is not None))
-    resume_path = getattr(args, "resume_review", None)
-    resume = _read_object(resume_path) if resume_path else None
-    provider = provider_from_config(
-        args.provider,
-        args.model,
-        base_url=args.provider_base_url,
-        api_key_env=args.provider_api_key_env,
-    )
+    if provider is None:
+        provider = _planning_provider(args)
     result = generate_planning_brief(
         mission,
         provider,
