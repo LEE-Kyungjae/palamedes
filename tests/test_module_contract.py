@@ -6,11 +6,26 @@ from palamedes_observe import fingerprint
 from palamedes_planning_brief import generate_planning_brief
 from palamedes_sdk.evidence_modules import capture_to_quant, quant_module
 from palamedes_sdk.expert_prompt import Technique
-from palamedes_sdk.modules import Module, run_module
+from palamedes_sdk.modules import InputChecks, Module, run_module, verify_receipt_chain
 from test_expert_prompt import RecordingProvider
 
 
 class ModuleTests(unittest.TestCase):
+    def test_verified_input_check_names_are_explicit_and_replayable(self):
+        for names in ((), ("",), ("upper case",), ("path/raw",), ("ok", "ok"), (None,), "check"):
+            with self.assertRaises(ValueError):
+                InputChecks(names)
+        receipts = []
+        module = Module("local", "1", (), lambda *_: {"result": True}, lambda *_: ("id",),
+                        check_input=lambda _: InputChecks(("source_file", "schema.v1")))
+        result = run_module(module, "", {}, record=receipts.append)
+        self.assertEqual(receipts[0]["input_checks"], ["source_file", "schema.v1"])
+        verify_receipt_chain(receipts, result.receipt_id)
+        for invalid in ("source_file", ["source_file", "source_file"], [None], [], ["private/location"]):
+            bad = dict(receipts[0], input_checks=invalid)
+            with self.assertRaises(ValueError):
+                verify_receipt_chain([bad], fingerprint(bad))
+
     def test_input_check_is_isolated_and_rejection_prevents_execution(self):
         receipts = []
         calls = []
@@ -106,7 +121,7 @@ class CaptureTests(unittest.TestCase):
         return SimpleNamespace(to_dict=lambda: {
             **row, "raw_capture_id": capture["source_capture_id"], "source_id": capture["source_id"],
             "subject": row["symbol"], "quality": row["quality_status"], "metadata": capture,
-            "evidence_id": "e1", "collected_at": capture["captured_at"],
+            "evidence_id": "e1", "collected_at": capture.get("collected_at") or capture["captured_at"],
             "license_policy": capture.get("license_policy", "unknown"),
             "revision": row.get("revision", "original"), "citation_anchor": row.get("citation_anchor", ""),
             "currency": row.get("currency", ""), "unit": row.get("unit", ""),
