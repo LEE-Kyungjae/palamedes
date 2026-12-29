@@ -10,8 +10,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Union
 
-from palamedes_sdk.expert_domains import planning_selection, planning_techniques
-from palamedes_sdk.expert_prompt import Technique, expert_prompt, load_techniques, refine_prompt, verify_refinement
+from palamedes_sdk.expert_domains import planning_field_advice, planning_selection, planning_techniques
+from palamedes_sdk.expert_prompt import Technique, load_techniques, refine_prompt, verify_refinement
 from palamedes_sdk.modules import Module, Observation, Outcome, run_module, verify_receipt_chain
 from palamedes_chat import _provider_json, provider_from_config
 from palamedes_evidence_bundle import MAX_TEXT_CHARS
@@ -324,11 +324,8 @@ def _verify_source_fields(techniques, mission_record):
     if mission_record is None:
         return
     mission = _mission_payload(mission_record)
-    selection = planning_selection(mission)
-    eligible = expert_prompt(_mission_request(mission), "planning",
-                             (item for item, _ in selection.field_matches), selection=selection)
-    pairs = [(item["term"], item["source_fields"]) for item in eligible.get("techniques", [])]
-    if any((item.get("term"), item["source_fields"]) not in pairs for item in attributed):
+    eligible = planning_field_advice(mission, _mission_request(mission))
+    if any(item not in eligible or attributed.count(item) != 1 for item in attributed):
         raise ValueError("Planning source fields do not match the mission")
 
 

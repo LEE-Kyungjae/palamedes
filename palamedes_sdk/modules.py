@@ -186,9 +186,9 @@ class Outcome:
 
 
 def run_module(module: Module, request: str, inputs: dict, *,
+               selection: SelectionContext = SelectionContext(),
                record: Callable[[dict], None], enabled: bool = True,
-               parent: Optional[Union[Outcome, Observation]] = None,
-               selection: SelectionContext = SelectionContext()) -> Outcome:
+               parent: Optional[Union[Outcome, Observation]] = None) -> Outcome:
     """Only publish a verified result after the host accepts its receipt."""
     if not callable(record):
         raise TypeError("A receipt recorder is required")

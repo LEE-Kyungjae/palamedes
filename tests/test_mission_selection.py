@@ -63,6 +63,23 @@ class MissionSelectionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "source fields"):
                     verify_planning_generation(updated, recorded, fingerprint(recorded), mission_record=mission)
 
+    def test_structured_advice_must_preserve_the_action_check_and_reference(self):
+        mission = selected_mission()
+        result, receipt, _ = self.generate(mission)
+        for key in ("action", "check", "source", "extra", "duplicate"):
+            with self.subTest(key=key):
+                updated = deepcopy(result)
+                techniques = updated["expert_prompt"]["techniques"]
+                if key == "duplicate":
+                    techniques.append(deepcopy(techniques[0]))
+                else:
+                    techniques[0][key] = "changed"
+                recorded = dict(receipt, output_id=fingerprint(updated),
+                                guidance_id=fingerprint(updated["expert_prompt"]),
+                                terms=[entry["term"] for entry in techniques])
+                with self.assertRaisesRegex(ValueError, "source fields"):
+                    verify_planning_generation(updated, recorded, fingerprint(recorded), mission_record=mission)
+
     def generate(self, mission, steps=(), **kwargs):
         records = []
         provider = RecordingProvider(steps)

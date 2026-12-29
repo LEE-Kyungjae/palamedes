@@ -1,6 +1,6 @@
 """Starter profiles. Hosts can supply their own techniques without changing the core."""
 
-from .expert_prompt import SelectionContext, Technique
+from .expert_prompt import SelectionContext, Technique, expert_prompt
 
 
 _GATE = Technique(
@@ -79,3 +79,11 @@ def planning_selection(mission: dict) -> SelectionContext:
                 matches.append((_PROBE, ("next_probe", key)))
                 break
     return SelectionContext(tuple(matches), restrictions("non_goals"), restrictions("constraints"))
+
+
+def planning_field_advice(mission: dict, request: str) -> tuple[dict, ...]:
+    """Replay the built-in advice eligible for attribution to structured mission fields."""
+    selection = planning_selection(mission)
+    eligible = expert_prompt(request, "planning", (item for item, _ in selection.field_matches),
+                             selection=selection)
+    return tuple(eligible.get("techniques", ()))
