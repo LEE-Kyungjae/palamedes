@@ -271,6 +271,27 @@ term spelling, action, check and source. They may add cues. Each technique
 then occupies one candidate slot. A conflict stops the request before any model
 call. Keep each domain and term pair unique within a file. Depth 0 skips the files.
 
+To use the same table on several hosts, export a new TSV with `expert-catalog`.
+
+```bash
+work="$(mktemp -d)"
+python3 -m palamedes expert-catalog --domain planning --domain quant --domain collection \
+  --output "$work/modules.tsv"
+python3 -m palamedes prompt-preview --mission mission.json \
+  --expert-domain quant --expert-domain collection --expert-catalog "$work/modules.tsv"
+```
+
+Add `--expert-catalog shared.tsv` to the export command to include trusted
+techniques and aliases. Omit `--domain` to include every built-in and supplied
+domain. The exporter reads the table back to check its entries and order,
+creates the file exclusively and reports per-domain counts and the SHA-256
+digest of the file. Review the contents and sources before sharing.
+
+If your `expert-terminology` installation supports `--table`, run
+`terms.py --table "$work/modules.tsv" --check` and use the same path for
+lookup. The skill reads only that table. Include any shared techniques you
+need at export time. Palamedes merges imported tables with module defaults.
+
 To share these rules with a standalone skill, bundle
 [term_matching.py](../palamedes_sdk/term_matching.py) and call
 `select_techniques(request, rows)`. It uses only the Python standard library.

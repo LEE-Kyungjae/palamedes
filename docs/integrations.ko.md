@@ -257,6 +257,26 @@ python3 -m palamedes prompt-preview --mission mission.json \
 검색어를 합치고 후보 하나로 셉니다. 내용이 다르면 모델을 호출하기 전에 오류를 냅니다.
 한 파일 안에서는 같은 분야에 같은 기법을 두 번 적을 수 없습니다. 깊이 0에서는 파일을 읽지 않습니다.
 
+여러 호스트에서 같은 표를 쓰려면 `expert-catalog`로 새 TSV 파일을 만드세요.
+
+```bash
+work="$(mktemp -d)"
+python3 -m palamedes expert-catalog --domain planning --domain quant --domain collection \
+  --output "$work/modules.tsv"
+python3 -m palamedes prompt-preview --mission mission.json \
+  --expert-domain quant --expert-domain collection --expert-catalog "$work/modules.tsv"
+```
+
+`expert-catalog`에도 `--expert-catalog shared.tsv`를 추가하면 공통 표의 검색어와
+기법을 함께 저장합니다. `--domain`을 생략하면 내장 표와 지정한 표의 모든 분야를
+포함합니다. 표를 다시 읽어 항목과 순서를 확인한 뒤 파일을 만들고 분야별 개수와
+파일의 SHA-256을 출력합니다. 기존 파일은 덮어쓰지 않습니다. 호스트는 공유 전에
+표의 출처와 내용을 확인하세요.
+
+`--table`을 지원하는 `expert-terminology`에서는 `terms.py --table "$work/modules.tsv" --check`로
+확인한 뒤 같은 표를 지정해 조회할 수 있습니다. 지정한 표만 읽으므로 필요한 공통
+기법도 내보낼 때 포함하세요. Palamedes에 다시 넣으면 해당 모듈의 내장 기법과 합칩니다.
+
 독립 스킬에서도 같은 규칙을 쓰려면 [term_matching.py](../palamedes_sdk/term_matching.py)를
 스킬에 포함하고 `select_techniques(request, rows)`를 호출하세요. 파이썬 표준 라이브러리만
 필요합니다. 호출자가 허용한 분야에서 `domain`, `term`, `cues` 속성이 있는 항목을 넘기면

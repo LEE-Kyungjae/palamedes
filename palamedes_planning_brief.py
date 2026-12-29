@@ -9,13 +9,14 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Union
 
+from palamedes_sdk.expert_catalog import read_catalogs
 from palamedes_sdk.expert_review import preview_module_prompt, run_prompt_review
 from palamedes_sdk.planning_checks import planning_status, record_planning_checks, verify_planning_checks
 from palamedes_sdk.expert_domains import (
     domain_techniques, planning_field_advice, planning_selection, planning_techniques,
 )
 from palamedes_sdk.expert_prompt import PromptProfile, applied_guidance, review_shortlist_required
-from palamedes_sdk.expert_prompt import Technique, load_techniques, refine_prompt, verify_refinement
+from palamedes_sdk.expert_prompt import Technique, refine_prompt, verify_refinement
 from palamedes_sdk.modules import (
     JOIN_CONTRACT, Module, Observation, ObservationSet, Outcome, SourcePolicy,
     prepare_observation_inputs, run_module, verify_parent_observations,
@@ -634,14 +635,7 @@ def _expert_options(args, domain):
     if depth == 0:
         return depth, (), ()
     domains = tuple(getattr(args, "expert_domain", ()))
-    catalog = []
-    files = getattr(args, "expert_catalog", None) or ()
-    for filename in files if isinstance(files, (tuple, list)) else [files]:
-        try:
-            with Path(filename).expanduser().open(encoding="utf-8-sig", newline="") as stream:
-                catalog.extend(load_techniques(stream))
-        except (OSError, ValueError) as exc:
-            raise ValueError(f"Invalid expert catalog {filename}: {exc}") from exc
+    catalog = read_catalogs(getattr(args, "expert_catalog", None) or ())
     techniques = domain_techniques(domain, domains, catalog)
     if not any(item.domain == domain for item in techniques):
         raise ValueError("Unknown module domain")
