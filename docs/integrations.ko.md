@@ -194,6 +194,41 @@ python3 -m palamedes prompt-preview --mission mission.json \
 검색어를 합치고 후보 하나로 셉니다. 내용이 다르면 모델을 호출하기 전에 오류를 냅니다.
 한 파일 안에서는 같은 분야에 같은 기법을 두 번 적을 수 없습니다. 깊이 0에서는 파일을 읽지 않습니다.
 
+### 확정한 시나리오의 예측 점수 확인하기
+
+Quant는 시나리오가 두 개일 때도 [브라이어 점수](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.brier_score_loss.html)를
+전체 시나리오의 제곱오차 합으로 계산합니다. 확률이 0.8이던 사건이 일어나면 그 사건의 제곱오차는 0.04입니다.
+다른 사건의 오차 0.04를 더하면 전체 점수는 0.08입니다. 전체 점수의 범위는 0~2입니다.
+평균을 낼 때는 같은 척도의 점수끼리 묶습니다.
+
+투자 패키지를 설치한 호스트에서 다음 예제 데이터로 확인할 수 있습니다.
+
+```python
+from investment_intelligence.evaluation import score_scenarios
+from palamedes_sdk.modules import run_module
+from palamedes_sdk.quant_predictions import scenario_score_module
+
+inputs = {
+    "hypothesis": {"hypothesis_id": "h1", "scenarios": [
+        {"name": "up", "probability": 0.8}, {"name": "down", "probability": 0.2},
+    ]},
+    "decision": {"hypothesis_id": "h1", "decision_id": "d1"},
+    "evaluation": {"hypothesis_id": "h1", "decision_id": "d1",
+                   "realized_scenario": "up", "brier_score": 0.08},
+}
+receipts = []
+result = run_module(scenario_score_module(score_scenarios), "Check scenario probabilities.",
+                    inputs, record=receipts.append)
+report = result.checked_output("quant")
+assert round(report["brier_score"], 2) == 0.08
+```
+
+기록된 가설, 결정, 평가를 각각 사전으로 전달합니다. 아직 결과가 나오지 않았으면
+`evaluation=None`을 전달합니다. 이 경우 채점 함수를 호출하지 않고 점수를 비워 둡니다.
+시나리오 이름은 서로 달라야 하며 두 개 이상이어야 합니다. 확률 합과 1의 차이는 0.000001까지 허용합니다.
+Quant는 기록된 점수와 호스트가 다시 계산한 점수를 모두 독립 계산값과 대조한 뒤 검증 결과를 남깁니다.
+원본의 출처와 시점 확인은 호스트가 담당합니다. 이 검사는 점수를 원본 관측값으로 내보내거나 주문을 실행할 수 없습니다.
+
 ### 검토할 기법 수 제한하기
 
 첫 번째 미리보기 예제에 `--expert-term-limit 1`을 추가하면 후보 세 개 중 하나를

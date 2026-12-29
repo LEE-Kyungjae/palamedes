@@ -44,10 +44,13 @@ QUANT = (
               "Exclude information unavailable at the cutoff and rerun the comparison.",
               "investment_intelligence/adapters/dataground.py#DataGroundEvidenceAdapter"),
     Technique("quant", "Brier Score",
-              "확률 예측|예측 확률|브라이어 점수|브라이어 스코어|브리어 점수|probability forecast|brier loss",
-              "Pair each probability forecast with its resolved binary outcome.",
-              "Report mean squared error over resolved forecasts and count pending outcomes.",
-              "Palamedes Investment Intelligence README / Prediction Ledger"),
+              "확률 예측|예측 확률|브라이어 점수|브라이어 스코어|브리어 점수|시나리오 확률|시나리오별 확률|"
+              "probability forecast|probability forecasts|brier loss|scenario probability|scenario probabilities",
+              "예측 당시의 확률과 확정된 결과를 대조하고 단일 이진 사건의 제곱오차(0~1)와 "
+              "전체 시나리오의 제곱오차 합(0~2)을 구분한다",
+              "두 시나리오라도 전체 합을 쓰면 두 항을 모두 더한다. "
+              "같은 척도의 확정 건만 평균을 내고 미확정 건수는 따로 센다",
+              "https://scikit-learn.org/stable/modules/generated/sklearn.metrics.brier_score_loss.html"),
     Technique("quant", "Time Series Cross-Validation",
               "워크포워드 검증|워크포워드 평가|시계열 교차 검증|walk-forward validation|walk forward validation|walk-forward evaluation|rolling forecasting origin|time series cross validation",
               "평가 시점을 순서대로 옮기며 각 시점까지 사용할 수 있던 자료로만 학습한다",

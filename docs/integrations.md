@@ -204,6 +204,43 @@ term spelling, action, check and source. They may add cues. Each technique
 then occupies one candidate slot. A conflict stops the request before any model
 call. Keep each domain and term pair unique within a file. Depth 0 skips the files.
 
+### Checking a frozen scenario forecast
+
+Quant uses the [full Brier score](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.brier_score_loss.html)
+over all scenarios, including a pair of complementary outcomes. When the observed
+event had probability 0.8, its squared error is 0.04. The other event contributes
+another 0.04. The full score is 0.08 on a scale of 0 to 2. Keep averages on the same scale.
+
+Run this synthetic example in a host with the investment package installed.
+
+```python
+from investment_intelligence.evaluation import score_scenarios
+from palamedes_sdk.modules import run_module
+from palamedes_sdk.quant_predictions import scenario_score_module
+
+inputs = {
+    "hypothesis": {"hypothesis_id": "h1", "scenarios": [
+        {"name": "up", "probability": 0.8}, {"name": "down", "probability": 0.2},
+    ]},
+    "decision": {"hypothesis_id": "h1", "decision_id": "d1"},
+    "evaluation": {"hypothesis_id": "h1", "decision_id": "d1",
+                   "realized_scenario": "up", "brier_score": 0.08},
+}
+receipts = []
+result = run_module(scenario_score_module(score_scenarios), "Check scenario probabilities.",
+                    inputs, record=receipts.append)
+report = result.checked_output("quant")
+assert round(report["brier_score"], 2) == 0.08
+```
+
+Supply the original hypothesis, decision and evaluation as dictionaries. Use
+`evaluation=None` for pending forecasts. They get no score and skip the host scorer.
+Quant requires two or more distinct scenario names and checks the sum of the
+probabilities within 0.000001 of one. It checks both the recorded score and the
+host calculation against the full sum before issuing a verified receipt.
+The host owns record provenance and timing. This check cannot export a score as a
+source observation or issue an order.
+
 ### Limiting the number of techniques
 
 Add `--expert-term-limit 1` to the first preview example to select one of the
