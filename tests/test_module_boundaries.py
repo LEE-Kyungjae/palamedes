@@ -124,6 +124,45 @@ class PlanningClaimTests(unittest.TestCase):
 class SourceLinkCases:
     """Run these same cases with both the test double and the two real host adapters."""
 
+    def test_conversion_respects_the_full_capture_and_publication_instant(self):
+        capture = "2026-01-03T00:05:00.123456789Z"
+        self.capture["captured_at"] = capture
+        self.cutoff = "2026-01-03T09:05:00.1234567890+09:00"
+        self.assertEqual(self.convert().output["collected_at"], capture)
+        self.from_capture = lambda *_a, **_k: self.fail("Unexpected investment conversion")
+        for known, cutoff in (
+            (capture, "2026-01-03T09:05:00.123456788+09:00"),
+            ("2026-01-03T00:05:00.1234567891Z", capture),
+            (capture, "2026-01-03T01:07:00+00:61"),
+        ):
+            with self.subTest(known=known, cutoff=cutoff):
+                self.row["known_at"], self.cutoff = known, cutoff
+                with self.assertRaises(ValueError):
+                    self.convert()
+                self.assertEqual(self.records[-1]["phase"], "input")
+                self.assertEqual(self.records[-1]["status"], "rejected")
+
+    def test_a_grant_is_valid_at_activation_and_not_at_expiration(self):
+        self.capture["license_policy"] = "entitlement:fixture"
+        before = "2026-01-04T00:00:00.000000001Z"
+        start = "2026-01-04T00:00:00.000000002Z"
+        end = "2026-01-04T00:00:00.000000003Z"
+        grant = dict(entitlement_id="fixture", provider="demo", dataset_id="inventory",
+                     permitted_purposes=["automated_research"], registered_at=before,
+                     effective_at=start, expires_at=end)
+
+        def convert(instant):
+            use = dict(provider="demo", dataset_id="inventory", purpose="automated_research", as_of=instant)
+            return capture_to_quant(self.capture, self.artifact, self.row, cutoff=self.cutoff,
+                                    verify_link=self.verify_link, from_capture=self.from_capture,
+                                    record=self.records.append, use=use, require_entitlement=lambda **_: grant)
+
+        self.assertNotIn("observation_id", convert(start).receipt)
+        self.from_capture = lambda *_a, **_k: self.fail("Unexpected investment conversion")
+        for instant in (before, end):
+            with self.subTest(instant=instant), self.assertRaises(PermissionError):
+                convert(instant)
+
     def test_entitlement_checked_before_use_and_never_infers_permission_to_export(self):
         self.capture.update(license_policy="entitlement:fixture", provider="demo", dataset_id="inventory")
         grant = dict(entitlement_id="fixture", provider="demo", dataset_id="inventory",
