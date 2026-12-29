@@ -148,6 +148,37 @@ JSON은 `symbol`, `claim`, `event_time`, `known_at`과 입력에 있는 값, 단
 문서 속 주장의 진위는 알 수 없습니다. 필드 검사는 저장한 행과의 일치 여부까지만
 확인합니다. 관찰을 전달할 때 원본 미리보기, 저장 경로, 연결 설정은 기획에 보내지 않습니다.
 
+### 한 묶음에서 수집 재시도 구분하기
+
+출처 안에서 같은 자료를 계속 가리키는 레코드 ID를 쓰고 `row["revision"]`에
+수정 버전을 명시합니다. `source_id`, `record_id`, `revision`에는 앞뒤 공백이 없는
+문자열을 넣습니다. 빈 문자열은 허용하지 않습니다. 세 값을 따로 비교하므로 ID에
+구분자가 있어도 다른 키와 섞이지 않습니다. 정정본에는 새 버전을 지정하세요.
+
+```python
+from palamedes_sdk.capture_batch import CaptureSubmission, capture_batch_to_quant
+
+item = CaptureSubmission(record_id, capture, bind_file_delivery(artifact, delivery), row,
+                         capture_record=original_record)
+batch = capture_batch_to_quant(
+    [item, item], cutoff=decision_time, verify_link=verify_capture_artifact_link,
+    from_capture=DataGroundEvidenceAdapter.from_capture, record=receipts.append,
+    stored_artifact=check,
+)
+assert len(batch.evidence_ids) == 2 and len(batch.by_evidence) == 1
+outcome, source = batch.by_evidence[batch.evidence_ids[0]]
+```
+
+한 번에 처리할 자료를 묶어 넘기면 완전히 같은 입력은 한 번만 검증하고 변환합니다.
+집계에는 `by_evidence`를 쓰고, 원래 입력 순서대로 결과를 찾을 때는 `evidence_ids`를
+씁니다. 두 값은 호스트에서 보관합니다. 공유가 허용된 관찰은
+`outcome.export_observation(parents=[source])`로 전달합니다.
+
+같은 키에 수집 기록이나 사용 목적 등 내용이 서로 다르면 호스트를 호출하기 전에
+중단합니다. 필요한 경우 항목마다 `capture_record`와 `use`를 지정하고 묶음에 이용권
+검사 함수를 넘기세요. 검사 중에 실패하면 이미 남긴 개별 기록은 보존하고 묶음 결과는
+반환하지 않습니다. 다시 호출하면 파일 상태와 이용권을 포함해 처음부터 검사합니다.
+
 ### 이용권이 필요한 자료
 
 Quant 모듈은 변환 전에 선택한 원본과 행 번호, 스테이징 위치, 시각 순서를 대조합니다.
