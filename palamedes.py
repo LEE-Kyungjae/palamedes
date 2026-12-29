@@ -3782,7 +3782,10 @@ def _add_prompt_options(parser: argparse.ArgumentParser) -> None:
 
 def _add_source_policy(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--evidence-from", action="append", nargs=2, metavar=("DOMAIN", "VERSION"),
-                        help="Require evidence from these direct producers. Repeat for each allowed pair.")
+                        help="Accept only direct evidence from these versions. Repeat for each allowed pair.")
+    parser.add_argument("--require-evidence-domain", action="append", metavar="DOMAIN",
+                        help="Require a direct observation from this domain. List allowed versions with "
+                             "--evidence-from. Repeat for each required domain.")
 
 
 def _add_planning_inputs(parser: argparse.ArgumentParser, *, preview: bool = False) -> None:

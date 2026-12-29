@@ -182,6 +182,22 @@ In Python, pass `source_policy=policy` to `Module`, `preview_planning_prompt`, `
 The planning summary includes `source_policy_checked` only when that run checked
 the list. The host still verifies producer identity and permission to share.
 
+Listing collection and Quant allows either to supply the evidence. To require a
+direct observation from each, set `required_domains`.
+
+```python
+policy = SourcePolicy(
+    (("collection", "storage-reconciliation/1"), ("quant", "2"), ("quant", "3")),
+    required_domains=("collection", "quant"),
+)
+```
+
+This policy requires a storage assessment and at least one observation from
+Quant 2 or 3. The collection receipt behind a Quant row cannot satisfy the
+storage requirement. Changing the required domains invalidates a saved preview
+when using `--expect-preview`. During replay, the verifying host supplies its
+own requirements, so it can apply stricter checks to an older plan.
+
 The built-in Quant converter accepts collection version 1. Comparisons check
 the recorded input checks against Quant version 2 for rows or version 3 for
 verified stored files. Replay does not reopen those files.
@@ -589,6 +605,16 @@ file contents and the source of the assessment. Add
 `--evidence observation.json --evidence-from quant 2` to cite a Quant row as
 well. For a stored-file check, use Quant version 3. The aggregate cannot
 establish the provenance of an individual row.
+
+This preview requires both sources. The same version and domain options work
+with `planning-brief` and `planning-verify`.
+
+```sh
+python3 -m palamedes prompt-preview --mission mission.json \
+  --evidence counts.json --evidence observation.json \
+  --evidence-from collection storage-reconciliation/1 --evidence-from quant 2 \
+  --require-evidence-domain collection --require-evidence-domain quant
+```
 
 ### Checking a delivered file
 
