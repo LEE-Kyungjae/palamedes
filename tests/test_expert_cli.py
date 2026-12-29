@@ -225,7 +225,18 @@ class ExpertCliTests(unittest.TestCase):
         saved = json.loads(pair.read_text(encoding="utf-8"))
         observations = ObservationSet.from_dict(saved).checked_observations("quant")
         cite_all(self.responses[-1], observations)
-        summary = self.cli("--evidence", str(pair), "--expert-domain", "quant")
+        settings = ("--evidence", pair, "--expert-domain", "quant", "--evidence-from", "quant", "2")
+        preview = cli(self.root, "prompt-preview", "--mission", self.mission,
+                      "--planning-stage", "direction", *settings)
+        self.assertEqual(preview["source_count"], 2)
+        self.assertTrue(preview["source_policy_checked"])
+        self.assertNotIn(observations[0]["statement"], json.dumps(preview, ensure_ascii=False))
+        expected = self.root / "preview.json"
+        write_generation(expected, preview)
+        self.assertFalse(self.calls)
+        summary = self.cli(*settings, "--expect-preview", expected)
+        for key in ("input_id", "parent_ids", "request_id", "guidance_id"):
+            self.assertEqual(summary["receipt"][key], preview[key])
         self.assertEqual(summary["receipt"]["terms"], ["Point-in-Time Analysis"])
         for payload in self.calls:
             self.assertEqual(payload["source_observations"], observations)
@@ -245,6 +256,39 @@ class ExpertCliTests(unittest.TestCase):
         self.assertTrue(cli(self.root, *verify, "--evidence", first, "--evidence", second)["evidence_checked"])
         cli(self.root, *verify, "--evidence", second, "--evidence", first, success=False)
         cli(self.root, *verify, "--evidence", second, success=False)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_preview_detects_drift_before_any_calls_and_checkpoint_creation(self):
+        from test_quant_handoff import cli
+
+        files = [self.root / name for name in ("first.json", "second.json")]
+        pair = example_set()
+        for path, observation in zip(files, pair.observations):
+            write_generation(path, observation.to_dict())
+        context = self.root / "context.txt"
+        context.write_text("private-token", encoding="utf-8")
+        args = ("--context-file", context, "--evidence", files[0], "--evidence", files[1])
+        policy = ("--evidence-from", "inventory", "1")
+        preview = cli(self.root, "prompt-preview", "--mission", self.mission,
+                      "--planning-stage", "direction", *args, *policy)
+        expected = self.root / "expected.json"
+        write_generation(expected, preview)
+        steps = self.root / "review"
+        for changed in (args, (*args, *policy, "--max-calls", "3"), (*args, *policy, "--plan-scale", "decision"),
+                        (*args, *policy, "--expert-domain", "quant"), (*args[2:], *policy),
+                        (*args, *policy, "--evidence-from", "inventory", "2"),
+                        (*args[:2], *args[-2:], *args[2:4], *policy)):
+            with self.subTest(changed=changed):
+                error = self.cli(*changed, "--expect-preview", expected, "--review-checkpoints", steps,
+                                 success=False)
+                self.assertIn("expected preview", error)
+                self.assertNotIn("private-token", error)
+        self.assertFalse(self.calls)
+        self.assertFalse(steps.exists())
+        self.assertFalse(self.output.exists())
+        cite_all(self.responses[-1], pair.checked_observations())
+        summary = self.cli(*args, *policy, "--expect-preview", expected)
+        self.assertEqual(summary["receipt"]["input_id"], preview["input_id"])
         self.assertEqual(len(self.calls), 2)
 
     def test_evidence_source_allowlist_precedes_provider_and_replays(self):

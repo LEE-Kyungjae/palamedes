@@ -17,7 +17,8 @@ from palamedes_sdk.expert_domains import (
 from palamedes_sdk.expert_prompt import PromptProfile, applied_guidance, review_shortlist_required
 from palamedes_sdk.expert_prompt import Technique, load_techniques, refine_prompt, verify_refinement
 from palamedes_sdk.modules import (
-    JOIN_CONTRACT, Module, Observation, ObservationSet, Outcome, SourcePolicy, run_module, verify_parent_observations,
+    JOIN_CONTRACT, Module, Observation, ObservationSet, Outcome, SourcePolicy,
+    prepare_observation_inputs, run_module, verify_parent_observations,
 )
 from palamedes_sdk.local_files import read_json_object, write_new_json
 from palamedes_chat import _provider_json, provider_from_config
@@ -234,21 +235,50 @@ def _planning_options(expert_depth, supporting_domains, techniques):
     return techniques, supporting_domains
 
 
+def _planning_inputs(mission_record, plan_scale, planning_stage, context, expert_depth,
+                     max_calls, expert_term_limit, expert_diagnostic):
+    inputs = dict(mission_record=mission_record, plan_scale=plan_scale, planning_stage=planning_stage,
+                  context=context, expert_depth=expert_depth, max_calls=max_calls)
+    if expert_term_limit is not None:
+        inputs["expert_term_limit"] = expert_term_limit
+    if expert_diagnostic is not False:
+        inputs["expert_diagnostic"] = expert_diagnostic
+    return inputs
+
+
 def preview_planning_prompt(
     mission_record: dict, *, expert_depth: Optional[int] = None, max_calls: Optional[int] = None,
     techniques: Optional[tuple[Technique, ...]] = None, supporting_domains: tuple[str, ...] = (),
     expert_term_limit: Optional[int] = None, expert_diagnostic: bool = False,
+    plan_scale: str = "auto", planning_stage: str = "approval", context: str = "",
+    evidence: Optional[Union[Outcome, Observation, ObservationSet]] = None,
+    source_policy: Optional[SourcePolicy] = None, bind_inputs: bool = False,
 ) -> dict:
-    """Preview technique selection and the total call budget for a fresh planning run."""
+    """Check planning inputs, technique selection and the call budget for a fresh run."""
     if not isinstance(mission_record, dict) or not mission_record:
         raise ValueError("mission record must be a non-empty object")
+    if plan_scale not in PLAN_SCALES or planning_stage not in PLAN_STAGES:
+        raise ValueError("Unsupported planning scale or stage")
+    if not isinstance(context, str):
+        raise ValueError("Expected planning context text")
+    if type(bind_inputs) is not bool:
+        raise ValueError("Expected a boolean input binding option")
+    # Keep the original preview shape for callers interested only in selection and cost.
+    binding = {}
+    if (bind_inputs or evidence is not None or source_policy is not None or context
+            or plan_scale != "auto" or planning_stage != "approval"):
+        inputs = _planning_inputs(mission_record, plan_scale, planning_stage, context, expert_depth,
+                                  max_calls, expert_term_limit, expert_diagnostic)
+        snapshot, binding = prepare_observation_inputs(inputs, evidence=evidence, source_policy=source_policy)
+        _check_source_budget(_source_items(snapshot.get("upstream")))
     mission = _mission_payload(mission_record)
     profile = PromptProfile("planning", *_planning_options(expert_depth, supporting_domains, techniques))
-    return preview_module_prompt(
+    report = preview_module_prompt(
         profile, _mission_request(mission), depth=expert_depth, reserved_calls=2,
         max_calls=max_calls, selection=planning_selection(mission), term_limit=expert_term_limit,
         diagnostic=expert_diagnostic,
     )
+    return {**report, **binding}
 
 
 def generate_planning_brief(
@@ -297,12 +327,8 @@ def generate_planning_brief(
 
     mission = _mission_payload(mission_record) if isinstance(mission_record, dict) else {}
     request = _mission_request(mission)
-    inputs = dict(mission_record=mission_record, plan_scale=plan_scale, planning_stage=planning_stage,
-                  context=context, expert_depth=expert_depth, max_calls=max_calls)
-    if expert_term_limit is not None:
-        inputs["expert_term_limit"] = expert_term_limit
-    if expert_diagnostic is not False:
-        inputs["expert_diagnostic"] = expert_diagnostic
+    inputs = _planning_inputs(mission_record, plan_scale, planning_stage, context, expert_depth,
+                              max_calls, expert_term_limit, expert_diagnostic)
     techniques, supporting_domains = _planning_options(expert_depth, supporting_domains, techniques)
     module = Module("planning", "2", techniques, execute, verify, supporting_domains=supporting_domains,
                     consumes_observation=evidence is not None and not isinstance(evidence, ObservationSet),
@@ -625,23 +651,25 @@ def _expert_options(args, domain):
 def cmd_prompt_preview(args: Any) -> None:
     if (args.module == "planning") != (args.mission is not None):
         raise ValueError("Use --mission for planning and --request-file for other modules")
-    depth, domains, techniques = _expert_options(args, args.module)
-    term_limit = getattr(args, "expert_term_limit", None)
-    diagnostic = getattr(args, "expert_diagnostic", False)
+    bind = getattr(args, "bind_inputs", False) or any(
+        getattr(args, key, None) is not None for key in
+        ("evidence", "evidence_from", "context_file", "plan_scale", "planning_stage")
+    )
     if args.module == "planning":
-        result = preview_planning_prompt(
-            _read_object(args.mission), expert_depth=depth, max_calls=args.max_calls,
-            techniques=techniques, supporting_domains=domains, expert_term_limit=term_limit,
-            expert_diagnostic=diagnostic,
-        )
+        mission, options, _ = _planning_command(args)
+        result = preview_planning_prompt(mission, bind_inputs=bind, **options)
     else:
+        if bind:
+            raise ValueError("Input binding, evidence, context, scale and stage require a planning mission")
+        depth, domains, techniques = _expert_options(args, args.module)
         try:
             request = Path(args.request_file).expanduser().read_text(encoding="utf-8")
         except (OSError, ValueError) as exc:
             raise ValueError(f"Cannot read request file: {exc}") from exc
         result = preview_module_prompt(
             PromptProfile(args.module, techniques, domains), request, depth=depth, max_calls=args.max_calls,
-            term_limit=term_limit, diagnostic=diagnostic,
+            term_limit=getattr(args, "expert_term_limit", None),
+            diagnostic=getattr(args, "expert_diagnostic", False),
         )
     print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
 
@@ -701,23 +729,49 @@ def _read_evidence(paths):
     return evidence, evidence.receipts()
 
 
-def cmd_planning_brief(args: Any) -> None:
-    output = Path(args.output).expanduser().absolute()
-    _require_new_output(output)
+def _planning_command(args):
+    """Read each file once so the preview check and execution use the same data."""
     depth, domains, techniques = _expert_options(args, "planning")
-    receipts = []
     mission = _read_object(args.mission)
     evidence, parents = None, []
     if getattr(args, "evidence", None):
         evidence, parents = _read_evidence(args.evidence)
-    policy = _source_policy(args)
-    if policy is not None:
+    context = ""
+    if getattr(args, "context_file", None):
+        try:
+            context = Path(args.context_file).expanduser().read_text(encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            raise ValueError("Cannot read planning context") from exc
+    options = dict(
+        plan_scale=getattr(args, "plan_scale", None) or "auto",
+        planning_stage=getattr(args, "planning_stage", None) or "approval",
+        context=context, expert_depth=depth, expert_term_limit=getattr(args, "expert_term_limit", None),
+        expert_diagnostic=getattr(args, "expert_diagnostic", False), techniques=techniques,
+        supporting_domains=domains, max_calls=getattr(args, "max_calls", None),
+        evidence=evidence, source_policy=_source_policy(args),
+    )
+    return mission, options, parents
+
+
+def cmd_planning_brief(args: Any) -> None:
+    output = Path(args.output).expanduser().absolute()
+    _require_new_output(output)
+    mission, options, parents = _planning_command(args)
+    receipts = []
+    policy = options["source_policy"]
+    expected = getattr(args, "expect_preview", None)
+    if expected is not None:
+        preview = preview_planning_prompt(mission, bind_inputs=True, **options)
+        saved = _read_object(expected)
+        if "input_id" not in saved:
+            raise ValueError("The expected preview needs an input ID. Run prompt-preview with --bind-inputs")
+        if _fingerprint(preview) != _fingerprint(saved):
+            raise ValueError("Planning inputs or guidance differ from the expected preview")
+    elif policy is not None:
         # Reject incompatible files before constructing the configured provider.
+        evidence = options["evidence"]
         direct = evidence.observations if isinstance(evidence, ObservationSet) else (evidence,)
         policy.require(tuple(item.receipt for item in direct if item is not None))
-    context = ""
-    if args.context_file:
-        context = Path(args.context_file).expanduser().resolve().read_text(encoding="utf-8")
     resume_path = getattr(args, "resume_review", None)
     resume = _read_object(resume_path) if resume_path else None
     provider = provider_from_config(
@@ -729,20 +783,10 @@ def cmd_planning_brief(args: Any) -> None:
     result = generate_planning_brief(
         mission,
         provider,
-        plan_scale=args.plan_scale,
-        planning_stage=args.planning_stage,
-        context=context,
-        expert_depth=depth,
-        expert_term_limit=getattr(args, "expert_term_limit", None),
-        expert_diagnostic=getattr(args, "expert_diagnostic", False),
-        techniques=techniques,
-        supporting_domains=domains,
-        max_calls=getattr(args, "max_calls", None),
         review_checkpoint=_review_writer(getattr(args, "review_checkpoints", None), output),
         resume_review=resume,
         record=receipts.append,
-        evidence=evidence,
-        source_policy=policy,
+        **options,
     )
     write_generation(output, result)
     print(json.dumps({

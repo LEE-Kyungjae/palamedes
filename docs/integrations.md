@@ -124,7 +124,7 @@ field associations. A match can trigger extra calls at depths 2 through 4.
 ### Choosing which producer versions to accept
 
 To accept only observations from Quant 2 and 3, pass
-`--evidence-from quant 2 --evidence-from quant 3` to both `planning-brief` and
+`--evidence-from quant 2 --evidence-from quant 3` to `prompt-preview`, `planning-brief` and
 `planning-verify`. This requires at least one observation. Every direct producer
 must match an allowed domain and version exactly. The chain check still covers
 earlier collection receipts without requiring them on this list. An incompatible
@@ -136,7 +136,7 @@ from palamedes_sdk.modules import SourcePolicy
 policy = SourcePolicy((("quant", "2"), ("quant", "3")))
 ```
 
-In Python, pass `source_policy=policy` to `Module`, `generate_planning_brief` or
+In Python, pass `source_policy=policy` to `Module`, `preview_planning_prompt`, `generate_planning_brief` or
 `verify_planning_generation`. Supply the trusted list again when verifying.
 The planning summary includes `source_policy_checked` only when that run checked
 the list. The host still verifies producer identity and permission to share.
@@ -200,8 +200,8 @@ The first example needs four review calls plus two for the draft and revision.
 A limit of seven covers the minimum of six. A repair and recheck bring the total
 to eight, so `calls.can_cover_repair` is false. It is null when there is no repair
 stage. The command prints a report even if the limit is too low. Check
-`calls.can_start` for the budget decision. The preview does not validate evidence,
-checkpoints or provider availability.
+`calls.can_start` for the budget decision. The preview skips saved checkpoints
+and provider availability checks.
 
 The other two examples use only the selected module's techniques. For a custom
 domain, pass its name to `--module` and its trusted TSV to `--expert-catalog`.
@@ -213,6 +213,39 @@ for any provider calls the host needs after review. Planning callers should use
 Both functions work offline. Compare `request_id` and `guidance_id` with the
 receipt after execution. The report omits the request text and includes actions,
 checks and sources from the selected techniques.
+
+### Planning with the evidence you previewed
+
+If you exported `pair.json` with `quant-verify --export-evidence`, check it
+alongside the mission. This example accepts Quant 2. If Quant 3 checked the
+stored files, use version 3 in both commands.
+
+```bash
+python3 -m palamedes prompt-preview --mission "$run/mission.json" \
+  --evidence pair.json --evidence-from quant 2 > "$run/preview.json"
+```
+
+The preview checks receipt chains, ordered observations, duplicate identifiers,
+size limits and allowed versions. `source_count` counts observations. `input_id`
+covers the mission, context, planning options and projected observations.
+Compare `parent_id` or `parent_ids` to distinguish identical observations from
+different producers. The preview omits observation text and input file paths.
+
+For a mission without evidence or additional planning options, use
+`prompt-preview --bind-inputs` or `preview_planning_prompt(mission, bind_inputs=True)`.
+The default technique preview has no input fingerprint and cannot guard a run.
+
+The next command calls a model. With `--expect-preview`, it first recomputes the
+preview and stops if inputs, direct producers, the allowlist, selected guidance
+or budget changed. Repeat any `--context-file`, `--plan-scale` and `--planning-stage`
+options from the preview. The host remains responsible for checking the original
+files and authenticating producers.
+
+```bash
+python3 -m palamedes planning-brief --mission "$run/mission.json" \
+  --evidence pair.json --evidence-from quant 2 --expect-preview "$run/preview.json" \
+  --output "$run/brief.json" > "$run/receipt.json"
+```
 
 ### Combining shared and module catalogs
 

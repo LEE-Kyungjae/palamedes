@@ -3785,6 +3785,17 @@ def _add_source_policy(parser: argparse.ArgumentParser) -> None:
                         help="Require evidence from these direct producers. Repeat for each allowed pair.")
 
 
+def _add_planning_inputs(parser: argparse.ArgumentParser, *, preview: bool = False) -> None:
+    parser.add_argument("--context-file", default=None if preview else "", help="Planning context text.")
+    parser.add_argument("--plan-scale", choices=("auto", "decision", "feature", "content", "service", "platform"),
+                        default=None if preview else "auto")
+    parser.add_argument("--planning-stage", choices=("direction", "concept", "approval", "delivery"),
+                        default=None if preview else "approval")
+    parser.add_argument("--evidence", action="append",
+                        help="Verified planning observation, observation set or module outcome. Repeat for more.")
+    _add_source_policy(parser)
+
+
 def build_parser() -> argparse.ArgumentParser:
     from palamedes_chat import provider_names
     from palamedes_sdk.quant_cli import add_quant_commands
@@ -3837,6 +3848,9 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--mission", help="Planning mission JSON.")
     source.add_argument("--request-file", help="UTF-8 request for a non-planning module.")
     _add_prompt_options(s)
+    _add_planning_inputs(s, preview=True)
+    s.add_argument("--bind-inputs", action="store_true",
+                   help="Include a planning input fingerprint even without evidence or other planning options.")
     s.add_argument("--max-calls", type=int, help="Check whether a call limit covers review and any planning steps.")
     s.set_defaults(func=cmd_prompt_preview)
 
@@ -3856,13 +3870,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     s.add_argument("--mission", required=True, help="JSON mission contract or condition output.")
     s.add_argument("--output", required=True, help="New JSON output path; existing files are preserved.")
-    s.add_argument("--context-file", default="", help="Optional bounded project evidence text.")
-    s.add_argument("--plan-scale", choices=("auto", "decision", "feature", "content", "service", "platform"), default="auto")
-    s.add_argument("--planning-stage", choices=("direction", "concept", "approval", "delivery"), default="approval")
+    _add_planning_inputs(s)
     _add_prompt_options(s)
-    _add_source_policy(s)
-    s.add_argument("--evidence", action="append",
-                   help="Verified observation, observation set or module outcome. Repeat for multiple sources.")
+    s.add_argument("--expect-preview", help="Require the same inputs, sources, guidance and budget as this preview JSON.")
     s.add_argument("--max-calls", type=int, help="Limit model calls across refinement and both planning steps.")
     s.add_argument("--review-checkpoints", help="Save validated review stages in a new private directory.")
     s.add_argument("--resume-review", help="Continue from a saved planning review checkpoint file.")

@@ -341,6 +341,57 @@ class Outcome:
         return Observation(self.checked_observation(), self.receipt, self.receipt_id, tuple(parents)).to_dict()
 
 
+def _input_snapshot(inputs, parent, receipt, *, upstream_domain=None, consumes_observation=False,
+                    consumes_observation_set=False, source_policy=None):
+    """Bind a copy of the inputs to the verified parent before any host callback."""
+    if "upstream" in inputs:
+        raise ValueError("Reserved upstream input")
+    if (upstream_domain or consumes_observation) and parent is None:
+        raise ValueError("Required upstream module missing")
+    snapshot = deepcopy(inputs)
+    _check_data(snapshot)
+    direct = ()
+    if consumes_observation_set:
+        if not isinstance(parent, ObservationSet):
+            raise ValueError("Expected a verified observation set")
+        snapshot["upstream"] = parent.checked_observations(upstream_domain)
+        direct = tuple(item.receipt for item in parent.observations)
+        del receipt["parent_id"]
+        receipt.update(contract=JOIN_CONTRACT, parent_ids=[item.receipt_id for item in parent.observations])
+    elif parent is not None:
+        if not isinstance(parent, Outcome) and not (consumes_observation and isinstance(parent, Observation)):
+            raise ValueError("Expected an upstream outcome")
+        consume = parent.checked_observation if consumes_observation else parent.checked_output
+        snapshot["upstream"] = consume(upstream_domain)
+        direct = (parent.receipt,)
+        receipt["parent_id"] = parent.receipt_id
+    if source_policy is not None:
+        source_policy.require(direct)
+    receipt["input_id"] = fingerprint(snapshot)
+    return snapshot
+
+
+def prepare_observation_inputs(
+    inputs: dict, *, evidence: Optional[Union[Outcome, Observation, ObservationSet]] = None,
+    source_policy: Optional[SourcePolicy] = None,
+) -> tuple[dict, dict]:
+    """Return private inputs and a separate public summary for an observation consumer."""
+    if not isinstance(inputs, dict):
+        raise ValueError("Expected an input object")
+    if source_policy is not None and not isinstance(source_policy, SourcePolicy):
+        raise ValueError("Expected a source policy")
+    binding = {"parent_id": None}
+    many = isinstance(evidence, ObservationSet)
+    snapshot = _input_snapshot(inputs, evidence, binding, consumes_observation_set=many,
+                               consumes_observation=evidence is not None and not many, source_policy=source_policy)
+    # The preview has its own contract. It never issues a module receipt.
+    binding.pop("contract", None)
+    binding["source_count"] = len(evidence.observations) if many else int(evidence is not None)
+    if source_policy is not None:
+        binding.update(source_policy_checked=True, source_policy_id=fingerprint(sorted(source_policy.allowed)))
+    return snapshot, binding
+
+
 def run_module(module: Module, request: str, inputs: dict, *,
                prepared_prompt: Optional[dict] = None,
                selection: SelectionContext = SelectionContext(),
@@ -358,31 +409,11 @@ def run_module(module: Module, request: str, inputs: dict, *,
         if not isinstance(request, str) or not isinstance(inputs, dict):
             raise ValueError("Expected a text request and an input object")
         receipt["request_id"] = fingerprint(request)
-        if "upstream" in inputs:
-            raise ValueError("Reserved upstream input")
-        if (module.upstream_domain or module.consumes_observation) and parent is None:
-            raise ValueError("Required upstream module missing")
-        snapshot = deepcopy(inputs)
-        _check_data(snapshot)
-        direct = ()
-        if module.consumes_observation_set:
-            if not isinstance(parent, ObservationSet):
-                raise ValueError("Expected a verified observation set")
-            snapshot["upstream"] = parent.checked_observations(module.upstream_domain)
-            direct = tuple(item.receipt for item in parent.observations)
-            del receipt["parent_id"]
-            receipt.update(contract=JOIN_CONTRACT, parent_ids=[item.receipt_id for item in parent.observations])
-        elif parent is not None:
-            if not isinstance(parent, Outcome) and not (
-                    module.consumes_observation and isinstance(parent, Observation)):
-                raise ValueError("Expected an upstream outcome")
-            consume = parent.checked_observation if module.consumes_observation else parent.checked_output
-            snapshot["upstream"] = consume(module.upstream_domain)
-            direct = (parent.receipt,)
-            receipt["parent_id"] = parent.receipt_id
-        if module.source_policy is not None:
-            module.source_policy.require(direct)
-        receipt["input_id"] = fingerprint(snapshot)
+        snapshot = _input_snapshot(
+            inputs, parent, receipt, upstream_domain=module.upstream_domain,
+            consumes_observation=module.consumes_observation,
+            consumes_observation_set=module.consumes_observation_set, source_policy=module.source_policy,
+        )
         if prepared_prompt is not None:
             if not enabled:
                 raise ValueError("Cannot use a reviewed prompt when guidance is disabled")
