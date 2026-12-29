@@ -241,6 +241,21 @@ A single source still uses `parent_id`. Planning replay checks the citations aga
 the receipts. To check the cutoff and arithmetic, run `verify_quant_comparison`
 with the original history.
 
+### Sharing module receipts
+
+An observation carries its receipt and the entire chain of parent receipts.
+Keep host notes, provider responses and storage paths in a separate local record
+keyed by `receipt_id`. An extra field on any receipt stops the handoff. Use the
+original receipt emitted by the module when replaying a run.
+
+Both receipt versions require a list of technique names in `terms`. This list
+may be empty. The review checks the selection against its original guidance.
+A projected observation requires both `observation_fields`
+and `observation_id`. Optional `input_checks` contain check names only.
+Keep the original 64-character lowercase hexadecimal fingerprints, including
+`module_prompt_id` when present. The host must still verify the producer and
+approve the contents of identifiers, labels and claims for sharing.
+
 ## Custom cognition providers
 
 Provider selection is registry-based. A host can add a provider without

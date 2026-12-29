@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 from math import isfinite
+import re
 from typing import Callable, Optional, Union
 
 from palamedes_observe import fingerprint
@@ -15,6 +16,13 @@ from .expert_prompt import Technique, _normalized, expert_prompt
 CONTRACT = "palamedes-module/1"
 JOIN_CONTRACT = "palamedes-module/2"
 OBSERVATIONS_CONTRACT = "palamedes-observations/1"
+
+# Whole receipts travel with an observation. Host notes belong outside this envelope.
+_RECEIPT_FIELDS = frozenset({
+    "contract", "domain", "version", "parent_id", "parent_ids", "execution_authority_issued",
+    "request_id", "input_id", "guidance_id", "terms", "status", "output_id", "evidence_ids",
+    "module_prompt_id", "input_checks", "observation_fields", "observation_id",
+})
 
 
 def _check_data(value):
@@ -38,6 +46,11 @@ def _ids(values):
     return bool(values) and all(isinstance(key, str) and key.strip() for key in values)
 
 
+def _check_names(names):
+    return (bool(names) and all(isinstance(n, str) and re.fullmatch(r"[a-z][a-z0-9_.-]*", n) for n in names)
+            and len(names) == len(set(names)))
+
+
 def _observation(output, fields, evidence_ids):
     if (not isinstance(fields, (list, tuple)) or len(fields) != 2
             or not _ids(fields) or fields[0] == fields[1]):
@@ -48,21 +61,45 @@ def _observation(output, fields, evidence_ids):
     return {"evidence_id": identity, "statement": statement}
 
 
+def _fingerprint_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
 def _valid_parents(receipt):
     if receipt.get("contract") == CONTRACT:
         return ("parent_ids" not in receipt and "parent_id" in receipt
-                and (receipt["parent_id"] is None or _ids((receipt["parent_id"],))))
+                and (receipt["parent_id"] is None or _fingerprint_id(receipt["parent_id"])))
     ids = receipt.get("parent_ids")
     return (receipt.get("contract") == JOIN_CONTRACT and "parent_id" not in receipt
-            and isinstance(ids, list) and len(ids) >= 2 and _ids(ids) and len(ids) == len(set(ids)))
+            and isinstance(ids, list) and len(ids) >= 2 and all(map(_fingerprint_id, ids))
+            and len(ids) == len(set(ids)))
+
+
+def _valid_receipt_metadata(receipt):
+    terms = receipt.get("terms")
+    # The producing module checks term selection and field attribution against its guidance.
+    if not _RECEIPT_FIELDS.issuperset(receipt) or not isinstance(terms, list) or (terms and not _ids(terms)):
+        return False
+    if "input_checks" in receipt:
+        checks = receipt["input_checks"]
+        if not isinstance(checks, list) or not _check_names(checks):
+            return False
+    if "module_prompt_id" in receipt and not _fingerprint_id(receipt["module_prompt_id"]):
+        return False
+    if "observation_fields" not in receipt:
+        return "observation_id" not in receipt
+    fields = receipt["observation_fields"]
+    return (isinstance(fields, list) and len(fields) == 2 and _ids(fields) and fields[0] != fields[1]
+            and _fingerprint_id(receipt.get("observation_id")))
 
 
 def _verified(receipt):
     return (isinstance(receipt, dict) and _valid_parents(receipt)
+            and _valid_receipt_metadata(receipt)
             and receipt.get("status") == "verified"
             and receipt.get("execution_authority_issued") is False
-            and _ids(tuple(receipt.get(key) for key in (
-                "domain", "version", "input_id", "request_id", "guidance_id", "output_id")))
+            and _ids((receipt.get("domain"), receipt.get("version")))
+            and all(_fingerprint_id(receipt.get(k)) for k in ("input_id", "request_id", "guidance_id", "output_id"))
             and isinstance(receipt.get("evidence_ids"), list) and _ids(receipt["evidence_ids"]))
 
 
@@ -142,12 +179,9 @@ class Module:
 
 
 def _checked_projection(data, receipt, domain=None):
-    fields = receipt.get("observation_fields")
     if (not isinstance(data, dict) or set(data) != {"evidence_id", "statement"}
             or not _ids(data.values())
             or (domain is not None and receipt["domain"] != domain)
-            or not isinstance(fields, list) or len(fields) != 2
-            or not _ids(fields) or fields[0] == fields[1]
             or receipt.get("observation_id") != fingerprint(data)):
         raise ValueError("Invalid source observation")
     return _observation(data, ("evidence_id", "statement"), receipt["evidence_ids"])
@@ -250,17 +284,17 @@ class Outcome:
                 or (domain is not None and receipt["domain"] != domain)
                 or self.receipt_id != fingerprint(receipt)
                 or receipt.get("output_id") != fingerprint(output)):
-            raise ValueError("Invalid upstream outcome")
+            raise ValueError("Invalid upstream outcome or receipt")
+        if "observation_fields" in receipt:
+            projection = _observation(output, receipt["observation_fields"], receipt["evidence_ids"])
+            if receipt["observation_id"] != fingerprint(projection):
+                raise ValueError("Observation fingerprint mismatch")
         return output
 
     def checked_observation(self, domain: Optional[str] = None) -> dict:
         """Expose only the two fields the producing module approved for citation."""
         output = self.checked_output(domain)
-        observation = _observation(output, self.receipt.get("observation_fields"),
-                                   self.receipt["evidence_ids"])
-        if self.receipt.get("observation_id") != fingerprint(observation):
-            raise ValueError("Observation fingerprint mismatch")
-        return observation
+        return _observation(output, self.receipt.get("observation_fields"), self.receipt["evidence_ids"])
 
     def export_observation(self, *, parents=()) -> dict:
         """Check the original result before serializing only what the next host needs."""

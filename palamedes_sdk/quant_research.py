@@ -264,25 +264,11 @@ def comparison_observations(result: Outcome, samples: Iterable[MetricSample], **
 
 
 _INPUT_CONTRACT = "palamedes-quant-input/1"
-_RECEIPT_FIELDS = {
-    "contract", "domain", "version", "parent_id", "execution_authority_issued", "request_id",
-    "input_id", "guidance_id", "terms", "status", "output_id", "evidence_ids",
-    "module_prompt_id", "input_checks", "observation_fields", "observation_id",
-}
 
 
 def _check_portable_sample(sample):
-    # The original receipts must cross the host boundary unchanged. Do not carry
-    # arbitrary provider responses or host annotations in the exported chain.
-    for receipt in (sample["collection_receipt"], sample["evidence"]["receipt"]):
-        if not isinstance(receipt, dict) or set(receipt) - _RECEIPT_FIELDS:
-            raise ValueError("Unexpected fields in a source receipt")
-        for key in ("terms", "input_checks"):
-            values = receipt.get(key, [])
-            if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
-                raise ValueError("Invalid source receipt labels")
-        if "module_prompt_id" in receipt:
-            _text(receipt, "module_prompt_id")
+    # Receipt shape and fingerprints were checked for each candidate by _checked_sample.
+    # Only the Quant producer may approve a projection in this two-module file.
     if ({"observation_fields", "observation_id"}.intersection(sample["collection_receipt"])
             or sample["evidence"]["receipt"].get("observation_fields") != ["evidence_id", "claim"]):
         raise ValueError("Unexpected source observation fields")
