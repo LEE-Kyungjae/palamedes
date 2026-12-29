@@ -231,6 +231,20 @@ write_new_json(Path("observations.json"), pair.to_dict())
 기획 검증은 각 원문과 기록을 대조합니다. 비교 시점과 계산을 다시 확인할 때는
 원본 이력으로 `verify_quant_comparison`을 실행하세요.
 
+### 모듈 실행 기록 공유하기
+
+관찰을 전달할 때는 해당 실행 기록과 모든 상위 기록이 함께 넘어갑니다. 호스트 메모,
+모델 응답, 저장 경로는 `receipt_id`를 키로 삼아 로컬에 따로 보관하세요. 기록 하나에라도
+정의되지 않은 필드가 있으면 전달을 중단합니다. 다시 검증할 때는 모듈이 처음 발급한
+기록을 사용하세요.
+
+두 버전 모두 기법 이름을 `terms` 목록에 담습니다. 빈 목록도 허용합니다.
+검토 단계를 다시 확인할 때는 선택한 기법을 원래 지침과 대조합니다.
+관찰을 공유하려면 `observation_fields`와 `observation_id`가 모두 있어야 합니다.
+`input_checks`에는 검사 이름만 넣습니다. 지문은 발급 당시의 64자리 소문자 16진수 값을
+유지하세요. 검토 기록이 있으면 `module_prompt_id`도 그대로 둡니다. 기록의 발급 주체와
+식별자·이름·원문의 공유 권한은 호스트가 확인해야 합니다.
+
 ## Custom cognition provider
 
 Provider 선택은 registry 기반입니다. Host는 CLI parser를 만들거나
