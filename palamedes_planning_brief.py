@@ -658,7 +658,7 @@ def cmd_prompt_preview(args: Any) -> None:
         raise ValueError("Use --mission for planning and --request-file for other modules")
     bind = getattr(args, "bind_inputs", False) or any(
         getattr(args, key, None) is not None for key in
-        ("evidence", "evidence_from", "context_file", "plan_scale", "planning_stage")
+        ("evidence", "evidence_from", "require_evidence_domain", "context_file", "plan_scale", "planning_stage")
     )
     if args.module == "planning":
         mission, options, _ = _planning_command(args)
@@ -681,7 +681,12 @@ def cmd_prompt_preview(args: Any) -> None:
 
 def _source_policy(args) -> Optional[SourcePolicy]:
     pairs = getattr(args, "evidence_from", None)
-    return None if pairs is None else SourcePolicy(tuple(tuple(pair) for pair in pairs))
+    required = getattr(args, "require_evidence_domain", None)
+    if pairs is None:
+        if required is not None:
+            raise ValueError("--require-evidence-domain needs allowed versions from --evidence-from")
+        return None
+    return SourcePolicy(tuple(tuple(pair) for pair in pairs), required_domains=tuple(required or ()))
 
 
 def cmd_planning_verify(args: Any) -> None:

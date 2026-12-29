@@ -172,6 +172,21 @@ Python에서는 `Module`, `preview_planning_prompt`, `generate_planning_brief`, 
 이번에 목록을 대조했을 때만 기획 결과 요약에 `source_policy_checked`가 표시됩니다.
 발급자 신원과 공개 권한은 호스트가 따로 확인해야 합니다.
 
+허용 목록에 수집과 Quant를 모두 적어도 한쪽 근거만으로 통과할 수 있습니다.
+두 분야를 모두 인용해야 한다면 각 분야를 `required_domains`에 지정하세요.
+
+```python
+policy = SourcePolicy(
+    (("collection", "storage-reconciliation/1"), ("quant", "2"), ("quant", "3")),
+    required_domains=("collection", "quant"),
+)
+```
+
+이 경우 수집 모듈의 저장소 집계와 Quant 2 또는 3의 관측이 각각 한 건 이상 필요합니다.
+Quant 행의 상위 수집 기록은 저장소 집계로 세지 않습니다. 미리보기와 실행 사이에
+필수 분야를 바꾸면 `--expect-preview`가 실행을 막습니다. 재검증 시에는 검증하는
+호스트가 지정한 조건을 적용하므로 이전 기록도 더 엄격한 조건으로 검사할 수 있습니다.
+
 내장 Quant 변환기는 수집 모듈 1의 결과를 받습니다. 시점 비교에서는 행을 변환한
 Quant 2와 저장 파일까지 검사한 Quant 3을 구분하고 버전에 맞는 검사 기록을 요구합니다.
 기록을 재검증할 때 저장 파일을 다시 열지는 않습니다.
@@ -557,6 +572,16 @@ python3 -m palamedes prompt-preview --mission mission.json --expert-domain colle
 호스트 신원은 별도로 확인해야 합니다. 기획에 Quant의 행 관찰도 인용하려면
 `--evidence observation.json --evidence-from quant 2`를 추가합니다.
 저장 파일 검증을 거친 Quant의 버전은 3입니다. 집계는 개별 행의 출처를 증명하지 않습니다.
+
+다음 명령은 두 출처를 모두 요구합니다. `planning-brief`와 `planning-verify`에도
+같은 허용 버전과 필수 분야를 지정할 수 있습니다.
+
+```sh
+python3 -m palamedes prompt-preview --mission mission.json \
+  --evidence counts.json --evidence observation.json \
+  --evidence-from collection storage-reconciliation/1 --evidence-from quant 2 \
+  --require-evidence-domain collection --require-evidence-domain quant
+```
 
 ### 전달된 원본 파일 확인
 

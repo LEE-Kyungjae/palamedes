@@ -145,9 +145,10 @@ def verify_receipt_chain(receipts, receipt_id: str) -> None:
 
 @dataclass(frozen=True)
 class SourcePolicy:
-    """Exact (domain, version) pairs a consumer accepts from its direct producers."""
+    """Allowed producer versions and domains that must contribute direct evidence."""
 
     allowed: tuple[tuple[str, str], ...]
+    required_domains: tuple[str, ...] = ()
 
     def __post_init__(self):
         if (not isinstance(self.allowed, tuple) or not self.allowed
@@ -155,6 +156,19 @@ class SourcePolicy:
                        or any(value != value.strip() for value in pair) for pair in self.allowed)
                 or len(set(self.allowed)) != len(self.allowed)):
             raise ValueError("Expected distinct source domain and version pairs")
+        domains = {domain for domain, _ in self.allowed}
+        if (not isinstance(self.required_domains, tuple)
+                or any(not isinstance(name, str) or name not in domains for name in self.required_domains)
+                or len(set(self.required_domains)) != len(self.required_domains)):
+            raise ValueError("Required source domains must be distinct and have an allowed version")
+
+    @property
+    def policy_id(self) -> str:
+        """Preserve existing preview IDs for policies that only restrict versions."""
+        allowed = sorted(self.allowed)
+        if not self.required_domains:
+            return fingerprint(allowed)
+        return fingerprint({"allowed": allowed, "required_domains": sorted(self.required_domains)})
 
     def require(self, receipts: tuple[dict, ...]) -> None:
         """Check producer labels on already verified receipts. Never infer version ordering."""
@@ -163,6 +177,9 @@ class SourcePolicy:
         if any(not isinstance(r, dict) or (r.get("domain"), r.get("version")) not in self.allowed
                for r in receipts):
             raise ValueError("Unsupported upstream module or version")
+        missing = set(self.required_domains).difference(r["domain"] for r in receipts)
+        if missing:
+            raise ValueError("Missing required direct evidence from " + ", ".join(sorted(missing)))
 
 
 @dataclass(frozen=True)
@@ -395,7 +412,7 @@ def prepare_observation_inputs(
     binding.pop("contract", None)
     binding["source_count"] = len(evidence.observations) if many else int(evidence is not None)
     if source_policy is not None:
-        binding.update(source_policy_checked=True, source_policy_id=fingerprint(sorted(source_policy.allowed)))
+        binding.update(source_policy_checked=True, source_policy_id=source_policy.policy_id)
     return snapshot, binding
 
 
