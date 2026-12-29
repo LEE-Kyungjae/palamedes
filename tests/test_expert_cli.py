@@ -193,6 +193,24 @@ class ExpertCliTests(unittest.TestCase):
             self.assertNotIn("expert_prompt", payload)
             self.assertEqual(payload["mission"]["mission"], "용어 보강은 꺼. 백테스트를 검토해")
 
+    def test_revision_receipt_and_coverage_replay_with_no_provider_calls(self):
+        self.responses[:0] = [{"text": "criteria"}, {"Point-in-Time Analysis": "cutoff"},
+                              {"text": "missing term"}, {"pass": False, "issues": ["missing"]},
+                              {"text": "Use Point-in-Time Analysis."}, {"pass": True, "issues": []}]
+        summary = self.cli("--expert-depth", "2", "--expert-domain", "quant", "--max-calls", "8")
+        result = json.loads(self.output.read_text(encoding="utf-8"))
+        review = result["expert_review"]
+        self.assertEqual(review["selected"], "D7")
+        self.assertEqual(review["candidates"]["D5"]["missing_terms"], ["Point-in-Time Analysis"])
+        self.assertEqual(review["candidates"]["D7"]["missing_terms"], [])
+        self.assertEqual(self.verify_saved(summary)["call_count"], 8)
+        result["expert_stages"]["D2"]["Point-in-Time Analysis"] = "different"
+        self.output.write_text(json.dumps(result), encoding="utf-8")
+        summary["receipt"]["output_id"] = fingerprint(result)
+        summary["receipt_id"] = fingerprint(summary["receipt"])
+        self.assertIn("review record mismatch", self.verify_saved(summary, success=False))
+        self.assertEqual(len(self.calls), 8)
+
     def test_review_and_usage(self):
         self.responses[:0] = [{"text": "criteria"}, {"Point-in-Time Analysis": "cutoff"},
                               {"text": "Apply Point-in-Time Analysis at the cutoff."},

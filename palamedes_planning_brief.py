@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Union
 
 from palamedes_sdk.expert_domains import PLANNING, planning_techniques
-from palamedes_sdk.expert_prompt import Technique, load_techniques, refine_prompt
+from palamedes_sdk.expert_prompt import Technique, load_techniques, refine_prompt, verify_refinement
 from palamedes_sdk.modules import Module, Observation, Outcome, run_module, verify_receipt_chain
 from palamedes_chat import _provider_json, provider_from_config
 from palamedes_evidence_bundle import MAX_TEXT_CHARS
@@ -31,6 +31,13 @@ def _fingerprint(payload: Any) -> str:
 def _mission_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     nested = payload.get("mission")
     return nested if isinstance(nested, dict) else payload
+
+
+def _mission_request(mission):
+    return "\n".join(
+        mission[key] for key in ("mission", "mission_statement", "goal", "outcome", "objective")
+        if isinstance(mission.get(key), str)
+    )
 
 
 def _mission_identity(record):
@@ -178,13 +185,10 @@ def generate_planning_brief(
         return identifiers
 
     mission = _mission_payload(mission_record) if isinstance(mission_record, dict) else {}
-    request = "\n".join(
-        mission[key] for key in ("mission", "mission_statement", "goal", "outcome", "objective")
-        if isinstance(mission.get(key), str)
-    )
+    request = _mission_request(mission)
     inputs = dict(mission_record=mission_record, plan_scale=plan_scale, planning_stage=planning_stage,
                   context=context, expert_depth=expert_depth, max_calls=max_calls)
-    module = Module("planning", "1", techniques, execute, verify, supporting_domains=supporting_domains,
+    module = Module("planning", "2", techniques, execute, verify, supporting_domains=supporting_domains,
                     consumes_observation=evidence is not None)
     outcome = run_module(module, request, inputs, record=record if record is not None else lambda _: None,
                          enabled=expert_depth != 0, parent=evidence)
@@ -207,6 +211,7 @@ def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, con
     # None uses local guidance. Zero disables it. Positive depths opt into model calls.
     usage = []
     stages = {}
+    review = None
     if expert_depth is not None and (type(expert_depth) is not int or expert_depth not in (0, 2, 3, 4)):
         raise ValueError("Expected depth 0, 2, 3 or 4")
     minimum = 2 + (expert_depth + 2 if guidance and expert_depth else 0)
@@ -233,6 +238,7 @@ def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, con
         stages = refinement["stages"]
         if stages:
             guidance["reviewed_prompt"] = refinement["prompt"]
+            review = refinement["review"]
 
     draft = _provider_json(
         provider,
@@ -289,16 +295,18 @@ def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, con
         "mission_contract_fingerprint": mission_fingerprint,
         "call_count": len(usage),
         **({"expert_prompt": guidance, "expert_stages": stages} if guidance else {}),
+        **({"expert_review": review} if review else {}),
         "draft": draft,
         "draft_validation": draft_report,
         "planning_brief": revised,
         "final_validation": final_report,
         "provider_usage": usage,
+        "provider_usage_id": _fingerprint(usage),
         "execution_authority_issued": False,
     }
 
 
-def _verify_guidance(generation, receipt):
+def _verify_guidance(generation, receipt, mission_record):
     guidance = generation.get("expert_prompt", {})
     stages = generation.get("expert_stages", {})
     if not isinstance(guidance, dict) or not isinstance(stages, dict):
@@ -312,19 +320,29 @@ def _verify_guidance(generation, receipt):
             or [item.get("term") for item in techniques] != receipt.get("terms")
             or (guidance and (guidance.get("domain") != "planning" or not techniques))):
         raise ValueError("Planning techniques differ from receipt")
-    if stages:
-        # Reuse the same stage and repair protocol with saved responses. No model calls.
+    if receipt["version"] not in ("1", "2"):
+        raise ValueError("Unsupported planning module version")
+    if receipt["version"] == "1" and "expert_review" in generation:
+        raise ValueError("Unexpected review record on a legacy receipt")
+    if stages and receipt["version"] == "2":
+        request = None if mission_record is None else json.dumps(
+            _mission_payload(mission_record), ensure_ascii=False, sort_keys=True)
+        verify_refinement(guidance, stages, generation.get("expert_review"), reviewed, request=request)
+    elif stages:
+        # Version 1 did not record the individual stage inputs.
         depth = 4 if "D4" in stages else 3 if "D3" in stages else 2
         replay = refine_prompt("", guidance, lambda stage, inputs: stages.get(stage), depth=depth)
         if replay["stages"] != stages or replay["prompt"] != reviewed:
             raise ValueError("Planning guidance review mismatch")
-    elif reviewed is not None:
+    elif reviewed is not None or "expert_review" in generation:
         raise ValueError("Reviewed planning guidance requires saved stages")
     usage = generation.get("provider_usage")
     if (not isinstance(usage, list) or not all(isinstance(entry, dict) for entry in usage)
             or type(generation.get("call_count")) is not int
             or generation["call_count"] != len(usage) or len(usage) != len(stages) + 2):
         raise ValueError("Planning call count mismatch")
+    if receipt["version"] == "2" and generation.get("provider_usage_id") != _fingerprint(usage):
+        raise ValueError("Planning provider usage mismatch")
 
 
 def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), mission_record=None):
@@ -342,6 +360,7 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
         raise ValueError("Missing mission identity")
     if mission_record is not None and (
             not isinstance(mission_record, dict) or _mission_identity(mission_record) != identity
+            or _fingerprint(_mission_request(_mission_payload(mission_record))) != receipt["request_id"]
             or _fingerprint(mission_record) != generation.get("mission_record_id")):
         raise ValueError("Mission record mismatch")
     observation = generation.get("source_observation")
@@ -370,7 +389,7 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
         evidence_ids.append(observation["evidence_id"])
     if receipt["evidence_ids"] != evidence_ids:
         raise ValueError("Planning evidence differs from receipt")
-    _verify_guidance(generation, receipt)
+    _verify_guidance(generation, receipt, mission_record)
     return {
         "valid": True, "receipt_id": receipt_id, "mission_checked": mission_record is not None,
         "domains": [entry["domain"] for entry in chain],

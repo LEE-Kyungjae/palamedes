@@ -7,7 +7,9 @@ import re
 import unicodedata
 from copy import deepcopy
 from dataclasses import asdict, dataclass
-from typing import Callable, Iterable, TextIO
+from typing import Callable, Iterable, Optional, TextIO
+
+from palamedes_observe import fingerprint
 
 
 def _normalized(text: str) -> str:
@@ -137,15 +139,24 @@ def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], di
         return {"prompt": request, "stages": {}}
 
     stages = {}
+    review_record = {
+        "version": "expert-review/1", "depth": depth, "request_id": fingerprint(request),
+        "calls": [], "candidates": {},
+    }
     techniques = guidance["techniques"]
     terms = [item["term"] for item in techniques]
 
     def call(stage, instruction, **inputs):
-        payload = dict(original=request, instruction=instruction, guidance=guidance, **inputs)
+        # The original request is common to every call. Store its digest once, separately.
+        parameters = dict(instruction=instruction, guidance=guidance, **inputs)
+        payload = dict(original=request, **parameters)
         result = deepcopy(invoke(stage, deepcopy(payload)))
         if not isinstance(result, dict):
             raise ValueError(f"Invalid {stage} output")
         stages[stage] = result
+        review_record["calls"].append({
+            "stage": stage, "parameters_id": fingerprint(parameters), "response_id": fingerprint(result),
+        })
         return result
 
     def write(stage, instruction, **inputs):
@@ -176,9 +187,34 @@ def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], di
         if (not isinstance(issues, list) or verdict.get("pass") is not (not issues)
                 or not all(isinstance(i, str) and i.strip() for i in issues)):
             raise ValueError(f"Invalid {review} verdict")
+        candidate = "D5" if review == "D6" else "D7"
+        review_record["candidates"][candidate] = {"missing_terms": missing, "review": review}
         if not issues and not missing:
-            return {"prompt": prompt, "stages": stages}
+            review_record["selected"] = candidate
+            return {"prompt": prompt, "stages": stages, "review": review_record}
         if review == "D6b":
             raise ValueError(f"Prompt failed review: {issues}, missing terms: {missing}")
         prompt = write("D7", "Fix only reported defects. Preserve the original scope and terms.",
                        meanings=meanings, candidate=prompt, issues=issues, missing=missing)
+
+
+def verify_refinement(guidance: dict, stages: dict, review: dict, prompt: str, *,
+                      request: Optional[str] = None) -> None:
+    """Replay the stage protocol and compare inputs, responses, coverage and selection."""
+    if (not isinstance(review, dict) or not isinstance(stages, dict) or not stages
+            or not isinstance(guidance, dict) or not guidance
+            or not isinstance(review.get("request_id"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", review["request_id"])):
+        raise ValueError("Invalid expert review record")
+    replay = refine_prompt(request or "", guidance, lambda stage, inputs: stages.get(stage),
+                           depth=review.get("depth"))
+    if replay["stages"] != stages or replay["prompt"] != prompt:
+        raise ValueError("Expert review stage or selected prompt mismatch")
+    expected = replay["review"]
+    actual = dict(review)
+    if request is None:
+        # Without the mission, only the per-stage parameters can be reconstructed.
+        expected.pop("request_id")
+        actual.pop("request_id")
+    if fingerprint(actual) != fingerprint(expected):
+        raise ValueError("Expert review record mismatch")

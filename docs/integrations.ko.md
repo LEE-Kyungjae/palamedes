@@ -92,6 +92,13 @@ python3 palamedes.py planning-verify --mission "$run/plan/mission.json" \
 7회, 8회를 호출합니다. 수정과 재검토를 한 차례 진행하면 두 번 더 호출합니다.
 `--max-calls`로 전체 호출 횟수를 제한할 수 있습니다.
 
+기획 모듈 버전 2는 모델의 단계별 응답을 `expert_stages`에, 각 단계의 입출력 지문을
+`expert_review.calls`에 저장합니다. 공통 원문의 지문은 `expert_review.request_id`에
+있습니다. 원문까지 대조하려면 `--mission`을 지정하세요. 후보별 누락 용어는
+`expert_review.candidates`에, 채택된 지시문을 만든 단계는 `selected`에 표시합니다.
+버전 1 기록도 읽을 수 있지만 단계별 지문은 없습니다. 원어가 남아 있는지만으로는
+기획안이 해당 기법을 올바르게 적용했는지 판단할 수 없습니다.
+
 ## Custom cognition provider
 
 Provider 선택은 registry 기반입니다. Host는 CLI parser를 만들거나

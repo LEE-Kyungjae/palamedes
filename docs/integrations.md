@@ -98,6 +98,14 @@ domains. `--expert-catalog` accepts a trusted UTF-8 TSV with the columns
 calls in total when a technique matches. One repair and recheck cost two more
 calls. Set `--max-calls` to bound the total.
 
+Planning module version 2 stores the model's stage responses in `expert_stages`
+and their input and output fingerprints in `expert_review.calls`. The common
+request fingerprint is in `expert_review.request_id`. Pass `--mission` to check
+the original input. `expert_review.candidates` lists missing terms for each
+draft and `selected` identifies the accepted prompt. The verifier can also read
+version 1 receipts, which lack per-stage fingerprints. Retaining a term alone
+does not show that the plan applies it correctly.
+
 ## Custom cognition providers
 
 Provider selection is registry-based. A host can add a provider without

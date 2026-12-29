@@ -185,6 +185,78 @@ class ObservationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.replay(edited)
 
+    def test_review_trace_links_parameters_coverage_and_responses_at_every_depth(self):
+        for depth in (2, 3, 4):
+            for repair in (False, True):
+                with self.subTest(depth=depth, repair=repair):
+                    steps = [{"text": "criteria"}, {"Decision Gate": "review constraints"}]
+                    steps += [{"text": "group"}, {"text": "refine"}][:depth - 2]
+                    if repair:
+                        steps += [{"text": "missing"}, {"pass": True, "issues": []}]
+                    steps += [{"text": "Use the Decision Gate"}, {"pass": True, "issues": []}]
+                    provider = RecordingProvider(steps)
+                    cite(provider.payloads[-1], self.observation)
+                    result = self.plan(provider, expert_depth=depth, max_calls=len(steps) + 2)
+                    review = result["expert_review"]
+                    self.assertEqual(review["selected"], "D7" if repair else "D5")
+                    self.assertEqual(review["candidates"]["D5"]["missing_terms"],
+                                     ["Decision Gate"] if repair else [])
+                    self.assertEqual(len(review["calls"]), len(steps))
+                    self.assertEqual(len(review["calls"]) + 2, len(result["provider_usage"]))
+                    self.assertNotIn(self.mission["mission"], json.dumps(review, ensure_ascii=False))
+                    for entry, payload in zip(review["calls"], provider.inputs):
+                        inputs = dict(payload)
+                        self.assertEqual(review["request_id"], fingerprint(inputs.pop("original")))
+                        self.assertEqual(entry["stage"], inputs.pop("stage"))
+                        self.assertEqual(entry["parameters_id"], fingerprint(inputs))
+                        self.assertEqual(entry["response_id"], fingerprint(result["expert_stages"][entry["stage"]]))
+                    self.assertTrue(self.replay(result, mission_record=self.mission)["valid"])
+                    self.assertFalse(self.replay(result)["mission_checked"])
+                    self.assertEqual(provider.calls, len(steps) + 2)
+
+    def test_review_drift_is_detected_when_host_records_a_new_output_digest(self):
+        steps = [{"text": "criteria"}, {"Decision Gate": "review constraints"},
+                 {"text": "Use a Decision Gate"}, {"pass": True, "issues": []}]
+        provider = RecordingProvider(steps)
+        cite(provider.payloads[-1], self.observation)
+        result = self.plan(provider, expert_depth=2)
+        for path, value in [
+            (("expert_stages", "D1", "text"), "new criteria"),
+            (("expert_stages", "D2", "Decision Gate"), "different meaning"),
+            (("expert_review", "request_id"), fingerprint("other mission")),
+            (("expert_review", "selected"), "D7"),
+            (("expert_review", "depth"), 0),
+            (("expert_review", "calls", 2, "parameters_id"), "wrong"),
+            (("expert_review", "calls", 2, "response_id"), "wrong"),
+            (("expert_review", "candidates", "D5", "missing_terms"), ["Decision Gate"]),
+            (("expert_review",), None), (("provider_usage", 1, "input_tokens"), 999),
+        ]:
+            with self.subTest(path=path):
+                edited = deepcopy(result)
+                entry = edited
+                for key in path[:-1]:
+                    entry = entry[key]
+                entry[path[-1]] = value
+                self.records[-1]["output_id"] = fingerprint(edited)
+                with self.assertRaises(ValueError):
+                    self.replay(edited, mission_record=self.mission)
+
+    def test_module_version_one_uses_its_original_review_contract(self):
+        steps = [{"text": "criteria"}, {"Decision Gate": "review constraints"},
+                 {"text": "Use a Decision Gate"}, {"pass": True, "issues": []}]
+        provider = RecordingProvider(steps)
+        cite(provider.payloads[-1], self.observation)
+        result = self.plan(provider, expert_depth=2)
+        self.records[-1]["version"] = "1"
+        with self.assertRaisesRegex(ValueError, "legacy"):
+            self.replay(result)
+        del result["expert_review"], result["provider_usage_id"]
+        self.records[-1]["output_id"] = fingerprint(result)
+        self.assertTrue(self.replay(result, mission_record=self.mission)["valid"])
+        self.records[-1]["version"] = "3"
+        with self.assertRaisesRegex(ValueError, "version"):
+            self.replay(result)
+
     def test_bad_draft_fields_reach_revision_instead_of_crashing_the_validator(self):
         provider = RecordingProvider([])
         draft = provider.payloads[0]
