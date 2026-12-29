@@ -10,7 +10,7 @@ from investment_intelligence.adapters.dataground import DataGroundEvidenceAdapte
 from investment_intelligence.ledger import InvestmentLedger
 from investment_intelligence.timeseries import MetricPoint, TimeSeriesStore
 
-from palamedes_sdk.quant_research import metric_samples_from_ledger
+from palamedes_sdk.quant_research import comparison_observations, metric_samples_from_ledger
 from test_quant_research import QuantComparisonCases, day
 
 
@@ -42,6 +42,11 @@ class HostSeriesTests(QuantComparisonCases, unittest.TestCase):
             later = dict(self.query, cutoff=day(4))
             rows = metric_samples_from_ledger(ledger, sources.__getitem__, **later)
             self.assertEqual(len(rows), 3)
+            for query, selected in [(self.query, self.base), (later, revised)]:
+                result = self.compare(*rows, **query)
+                pair = comparison_observations(result, rows, **query)
+                self.assertEqual(pair.checked_observations("quant"),
+                                 [selected.evidence.checked_observation(), self.latest.evidence.checked_observation()])
             self.assertEqual(self.compare(*rows, **later).output["baseline"]["value"], 99)
             self.assertEqual(self.compare(*rows).output["baseline"]["value"], 105)
             self.assertEqual(ledger.fingerprint, head)

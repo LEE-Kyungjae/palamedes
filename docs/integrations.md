@@ -144,7 +144,8 @@ the [synthetic integration test](../tests/integration_quant_research.py).
 
 ```python
 from palamedes_sdk.quant_research import (
-    compare_quant_observations, metric_samples_from_ledger, verify_quant_comparison,
+    compare_quant_observations, comparison_observations, metric_samples_from_ledger,
+    verify_quant_comparison,
 )
 
 query = dict(metric="stock", subject="COPPER", baseline_at="2026-01-01T00:00:00Z",
@@ -166,6 +167,34 @@ contains both observations and the signed difference (current minus baseline)
 as a decimal string in the source unit. `result.receipt` records the two evidence
 IDs separately. The comparison cannot be exported as a direct observation.
 It describes the supplied history and cannot establish that the source is complete.
+
+### Citing several sources in a plan
+
+`comparison_observations` replays the comparison with the same cutoff and history.
+It returns the original claims for the baseline and current values in that order.
+Use the `result`, `samples` and `query` above only if you can share both claims.
+
+```python
+from palamedes_planning_brief import write_generation
+from pathlib import Path
+
+pair = comparison_observations(result, samples, **query)
+write_generation(Path("observations.json"), pair.to_dict())
+```
+
+Pass `evidence=pair` to `generate_planning_brief` or use `--evidence observations.json`
+with the CLI. For separate observations, use `--evidence baseline.json --evidence current.json`.
+The planner must cite each statement verbatim in its own `observed` item with just its
+evidence ID. The packet omits the difference and any interpretation. Planning accepts
+up to 24 observations with up to 1,600 characters each for the ID and statement.
+The projected list must fit in 96,000 bytes of compact UTF-8 JSON.
+
+Modules that accept an `ObservationSet` declare `consumes_observation_set=True`.
+Save `pair.receipts()` as `parents` alongside the consumer receipt. Shared ancestors
+appear once. A `palamedes-module/2` receipt binds the statements in `parent_ids` order.
+A single source still uses `parent_id`. Planning replay checks the citations against
+the receipts. To check the cutoff and arithmetic, run `verify_quant_comparison`
+with the original history.
 
 ## Custom cognition providers
 

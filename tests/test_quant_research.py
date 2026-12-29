@@ -8,9 +8,10 @@ from types import SimpleNamespace
 import test_module_contract
 from palamedes_observe import fingerprint
 from palamedes_sdk.evidence_modules import capture_to_quant
-from palamedes_sdk.modules import Outcome
+from palamedes_sdk.modules import ObservationSet, Outcome
 from palamedes_sdk.quant_research import (
-    MetricSample, compare_quant_observations, metric_samples_from_ledger, verify_quant_comparison,
+    MetricSample, compare_quant_observations, comparison_observations, metric_samples_from_ledger,
+    verify_quant_comparison,
 )
 
 
@@ -58,6 +59,40 @@ class QuantComparisonCases:
 
     def compare(self, *samples, **overrides):
         return compare_quant_observations(samples, **dict(self.query, **overrides), record=self.records.append)
+
+    def test_export_replays_once_and_preserves_only_the_selected_source_claims(self):
+        samples = [self.latest, self.late, self.base, self.latest]
+        for cutoff, baseline, excluded in [(day(3), self.base, self.late), (day(4), self.late, self.base)]:
+            query = dict(self.query, cutoff=cutoff)
+            result = self.compare(*samples, **query)
+            with self.assertRaises(ValueError):
+                result.checked_observation()
+            pair = comparison_observations(result, iter(samples), **query)
+            wire = json.dumps(pair.to_dict())
+            for private in (excluded.point["evidence_id"], "private-path", "difference", "transformation_lineage"):
+                self.assertNotIn(private, wire)
+            restored = ObservationSet.from_dict(json.loads(wire))
+            self.assertEqual(restored.checked_observations("quant"),
+                             [source.evidence.checked_observation("quant") for source in (baseline, self.latest)])
+            self.assertEqual(restored.receipts(), [baseline.collection_receipt, baseline.evidence.receipt,
+                                                    self.latest.collection_receipt, self.latest.evidence.receipt])
+            with self.assertRaises(ValueError):
+                comparison_observations(result, samples, **dict(query, cutoff=day(5)))
+
+    def test_export_rejects_modified_restricted_and_mislinked_evidence(self):
+        result = self.compare(self.base, self.latest)
+        wrong_source = MetricSample(self.base.point, self.base.evidence, self.latest.collection_receipt)
+        with self.assertRaises(ValueError):
+            comparison_observations(result, [wrong_source, self.latest], **self.query)
+        data = dict(self.base.evidence.output, license_policy="entitlement:fixture")
+        receipt = dict(self.base.evidence.receipt, output_id=fingerprint(data))
+        private = MetricSample(self.base.point, Outcome(receipt, data, fingerprint(receipt)),
+                               self.base.collection_receipt)
+        with self.assertRaises(PermissionError):
+            comparison_observations(result, [private, self.latest], **self.query)
+        result.output["difference"] = "6"
+        with self.assertRaises(ValueError):
+            comparison_observations(result, [self.base, self.latest], **self.query)
 
     def test_exclude_a_published_revision_collected_after_cutoff(self):
         samples = [self.base, self.latest, self.late]

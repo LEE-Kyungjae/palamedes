@@ -135,7 +135,8 @@ result = capture_to_quant(
 
 ```python
 from palamedes_sdk.quant_research import (
-    compare_quant_observations, metric_samples_from_ledger, verify_quant_comparison,
+    compare_quant_observations, comparison_observations, metric_samples_from_ledger,
+    verify_quant_comparison,
 )
 
 query = dict(metric="stock", subject="COPPER", baseline_at="2026-01-01T00:00:00Z",
@@ -156,6 +157,34 @@ collection_receipt)` 목록을 직접 전달할 수 있습니다. 두 날짜의 
 차이를 원래 단위의 십진수 문자열로 표시합니다. 두 근거 ID는 `result.receipt`에 따로
 기록합니다. 비교 결과를 직접 관찰한 사실로 내보낼 수 없습니다. 전달받은 이력만
 비교하므로 원본 자료에 누락이 없는지는 확인할 수 없습니다.
+
+### 여러 원문을 기획에 인용하기
+
+`comparison_observations`는 같은 시점과 수정 이력으로 비교를 다시 실행한 뒤 기준값과
+현재 값에 해당하는 관찰 두 건을 순서대로 반환합니다. 두 원문을 공유할 권한이 있을 때만
+기획에 전달하세요. 아래 코드는 위 예제의 `result`, `samples`, `query`를 사용합니다.
+
+```python
+from palamedes_planning_brief import write_generation
+from pathlib import Path
+
+pair = comparison_observations(result, samples, **query)
+write_generation(Path("observations.json"), pair.to_dict())
+```
+
+`generate_planning_brief(..., evidence=pair)`로 직접 전달하거나 CLI에서
+`--evidence observations.json`을 지정합니다. 별도 관찰 파일이라면
+`--evidence baseline.json --evidence current.json`처럼 반복하세요. 기획은 원문마다
+`observed` 항목 하나에 해당 ID만 인용합니다. 차이와 해석은 묶음에 포함되지 않습니다.
+기획에 전달하는 관찰은 최대 24건이고 ID와 원문은 각각 1,600자까지 허용합니다.
+전달할 관찰 목록을 공백 없이 UTF-8 JSON으로 인코딩한 크기는 96,000바이트 이하여야 합니다.
+
+여러 출처를 받는 모듈은 `consumes_observation_set=True`로 선언합니다.
+`ObservationSet.receipts()`는 공통 조상 기록을 한 번만 반환합니다. 이 목록을
+`parents`에 저장하고 소비 모듈의 실행 기록도 보관하세요. `palamedes-module/2`는
+`parent_ids` 순서로 원문을 대조합니다. 단일 출처에는 기존 `parent_id`를 씁니다.
+기획 검증은 각 원문과 기록을 대조합니다. 비교 시점과 계산을 다시 확인할 때는
+원본 이력으로 `verify_quant_comparison`을 실행하세요.
 
 ## Custom cognition provider
 

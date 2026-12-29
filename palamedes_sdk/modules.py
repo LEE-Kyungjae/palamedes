@@ -13,6 +13,8 @@ from .expert_prompt import Technique, _normalized, expert_prompt
 
 
 CONTRACT = "palamedes-module/1"
+JOIN_CONTRACT = "palamedes-module/2"
+OBSERVATIONS_CONTRACT = "palamedes-observations/1"
 
 
 def _check_data(value):
@@ -46,28 +48,49 @@ def _observation(output, fields, evidence_ids):
     return {"evidence_id": identity, "statement": statement}
 
 
+def _valid_parents(receipt):
+    if receipt.get("contract") == CONTRACT:
+        return ("parent_ids" not in receipt and "parent_id" in receipt
+                and (receipt["parent_id"] is None or _ids((receipt["parent_id"],))))
+    ids = receipt.get("parent_ids")
+    return (receipt.get("contract") == JOIN_CONTRACT and "parent_id" not in receipt
+            and isinstance(ids, list) and len(ids) >= 2 and _ids(ids) and len(ids) == len(set(ids)))
+
+
 def _verified(receipt):
-    return (isinstance(receipt, dict) and receipt.get("contract") == CONTRACT
+    return (isinstance(receipt, dict) and _valid_parents(receipt)
             and receipt.get("status") == "verified"
             and receipt.get("execution_authority_issued") is False
-            and "parent_id" in receipt
-            and (receipt["parent_id"] is None or _ids((receipt["parent_id"],)))
             and _ids(tuple(receipt.get(key) for key in (
                 "domain", "version", "input_id", "request_id", "guidance_id", "output_id")))
             and isinstance(receipt.get("evidence_ids"), list) and _ids(receipt["evidence_ids"]))
 
 
+def _parent_ids(receipt):
+    if receipt["contract"] == JOIN_CONTRACT:
+        return receipt["parent_ids"]
+    return [] if receipt["parent_id"] is None else [receipt["parent_id"]]
+
+
 def verify_receipt_chain(receipts, receipt_id: str) -> None:
-    """Check a root-to-leaf sequence against its recorded tip. No host code is run."""
+    """Check the parents before each result and require exactly one recorded tip."""
     if not isinstance(receipts, (list, tuple)) or not receipts:
         raise ValueError("Expected a receipt chain")
-    previous = None
+    seen, tips = set(), set()
     for receipt in receipts:
         _check_data(receipt)
-        if not _verified(receipt) or receipt["parent_id"] != previous:
+        if not _verified(receipt):
             raise ValueError("Invalid or incomplete receipt chain")
-        previous = fingerprint(receipt)
-    if receipt_id != previous:
+        parents = _parent_ids(receipt)
+        identity = fingerprint(receipt)
+        if identity in seen or not seen.issuperset(parents):
+            raise ValueError("Invalid or incomplete receipt chain")
+        seen.add(identity)
+        tips.difference_update(parents)
+        tips.add(identity)
+    if len(tips) != 1:
+        raise ValueError("Unlinked receipt in chain")
+    if receipt_id != identity:
         raise ValueError("Receipt ID mismatch")
 
 
@@ -84,6 +107,9 @@ class Module:
     consumes_observation: bool = False
     check_input: Optional[Callable[[dict], Optional[bool]]] = None
 
+    # Existing single-observation consumers expect a mapping. Lists require an explicit opt-in.
+    consumes_observation_set: bool = False
+
     def __post_init__(self):
         if not _ids((self.domain, self.version)):
             raise ValueError("A module requires a domain and version")
@@ -94,8 +120,10 @@ class Module:
             if (not isinstance(fields, tuple) or len(fields) != 2
                     or not _ids(fields) or fields[0] == fields[1]):
                 raise ValueError("Invalid observation fields")
-        if type(self.consumes_observation) is not bool:
+        if type(self.consumes_observation) is not bool or type(self.consumes_observation_set) is not bool:
             raise ValueError("Expected a boolean observation policy")
+        if self.consumes_observation and self.consumes_observation_set:
+            raise ValueError("Choose either one observation or an observation set")
         if not callable(self.execute) or not callable(self.verify):
             raise TypeError("Module requires execution and verification callbacks")
         if self.check_input is not None and not callable(self.check_input):
@@ -113,6 +141,34 @@ class Module:
             raise ValueError("Duplicate module technique")
 
 
+def _checked_projection(data, receipt, domain=None):
+    fields = receipt.get("observation_fields")
+    if (not isinstance(data, dict) or set(data) != {"evidence_id", "statement"}
+            or not _ids(data.values())
+            or (domain is not None and receipt["domain"] != domain)
+            or not isinstance(fields, list) or len(fields) != 2
+            or not _ids(fields) or fields[0] == fields[1]
+            or receipt.get("observation_id") != fingerprint(data)):
+        raise ValueError("Invalid source observation")
+    return _observation(data, ("evidence_id", "statement"), receipt["evidence_ids"])
+
+
+def _unique_observations(items):
+    if len({item["evidence_id"] for item in items}) != len(items):
+        raise ValueError("Duplicate observation evidence ID")
+    return items
+
+
+def verify_parent_observations(receipts, receipt_id: str, observations: list[dict]) -> None:
+    """Bind each citation to the corresponding direct parent in a saved receipt graph."""
+    verify_receipt_chain(receipts, receipt_id)
+    ids = _parent_ids(receipts[-1])
+    if not isinstance(observations, list) or len(observations) != len(ids):
+        raise ValueError("Observations must match the direct parents")
+    by_id = {fingerprint(item): item for item in receipts[:-1]}
+    _unique_observations([_checked_projection(item, by_id[key]) for item, key in zip(observations, ids)])
+
+
 @dataclass(frozen=True)
 class Observation:
     """A citation and its local receipt chain, without the producer's full output."""
@@ -124,15 +180,7 @@ class Observation:
 
     def checked_observation(self, domain: Optional[str] = None) -> dict:
         verify_receipt_chain([*self.parents, self.receipt], self.receipt_id)
-        data = deepcopy(self.observation)
-        fields = self.receipt.get("observation_fields")
-        if (not isinstance(data, dict) or set(data) != {"evidence_id", "statement"}
-                or (domain is not None and self.receipt["domain"] != domain)
-                or not isinstance(fields, list) or len(fields) != 2
-                or not _ids(fields) or fields[0] == fields[1]
-                or self.receipt.get("observation_id") != fingerprint(data)):
-            raise ValueError("Invalid source observation")
-        return _observation(data, ("evidence_id", "statement"), self.receipt["evidence_ids"])
+        return _checked_projection(self.observation, self.receipt, domain)
 
     def to_dict(self) -> dict:
         return {"observation": self.checked_observation(), "receipt": deepcopy(self.receipt),
@@ -148,6 +196,42 @@ class Observation:
                      data.get("receipt_id"), tuple(deepcopy(data.get("parents", []))))
         result.checked_observation()
         return result
+
+
+@dataclass(frozen=True)
+class ObservationSet:
+    """Ordered citations with independent or shared ancestors. Only projections enter the consumer."""
+
+    observations: tuple[Observation, ...]
+
+    def __post_init__(self):
+        if (not isinstance(self.observations, tuple) or len(self.observations) < 2
+                or not all(isinstance(item, Observation) for item in self.observations)):
+            raise ValueError("Expected at least two source observations")
+        self.checked_observations()
+
+    def checked_observations(self, domain: Optional[str] = None) -> list[dict]:
+        return _unique_observations([item.checked_observation(domain) for item in self.observations])
+
+    def receipts(self) -> list[dict]:
+        """Return each ancestor once, before its dependents."""
+        self.checked_observations()
+        seen = {}
+        for item in self.observations:
+            for receipt in (*item.parents, item.receipt):
+                seen[fingerprint(receipt)] = receipt
+        return deepcopy(list(seen.values()))
+
+    def to_dict(self) -> dict:
+        self.checked_observations()
+        return {"contract": OBSERVATIONS_CONTRACT, "observations": [item.to_dict() for item in self.observations]}
+
+    @classmethod
+    def from_dict(cls, data: dict) -> ObservationSet:
+        if (not isinstance(data, dict) or set(data) != {"contract", "observations"}
+                or data["contract"] != OBSERVATIONS_CONTRACT or not isinstance(data["observations"], list)):
+            raise ValueError("Invalid observation set")
+        return cls(tuple(Observation.from_dict(item) for item in data["observations"]))
 
 
 @dataclass(frozen=True)
@@ -187,7 +271,7 @@ class Outcome:
 
 def run_module(module: Module, request: str, inputs: dict, *,
                record: Callable[[dict], None], enabled: bool = True,
-               parent: Optional[Union[Outcome, Observation]] = None) -> Outcome:
+               parent: Optional[Union[Outcome, Observation, ObservationSet]] = None) -> Outcome:
     """Only publish a verified result after the host accepts its receipt."""
     if not callable(record):
         raise TypeError("A receipt recorder is required")
@@ -206,7 +290,13 @@ def run_module(module: Module, request: str, inputs: dict, *,
             raise ValueError("Required upstream module missing")
         snapshot = deepcopy(inputs)
         _check_data(snapshot)
-        if parent is not None:
+        if module.consumes_observation_set:
+            if not isinstance(parent, ObservationSet):
+                raise ValueError("Expected a verified observation set")
+            snapshot["upstream"] = parent.checked_observations(module.upstream_domain)
+            del receipt["parent_id"]
+            receipt.update(contract=JOIN_CONTRACT, parent_ids=[item.receipt_id for item in parent.observations])
+        elif parent is not None:
             if not isinstance(parent, Outcome) and not (
                     module.consumes_observation and isinstance(parent, Observation)):
                 raise ValueError("Expected an upstream outcome")
