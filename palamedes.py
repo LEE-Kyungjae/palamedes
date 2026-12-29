@@ -3869,8 +3869,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("prompt-preview", help="Inspect selected techniques and call limits offline.")
     s.add_argument("--module", default="planning", help="planning, quant, collection or a catalog domain.")
+    plan_help = "Read planning fields from a Palamedes plan.json snapshot."
     source = s.add_mutually_exclusive_group(required=True)
     source.add_argument("--mission", help="Planning mission JSON.")
+    source.add_argument("--plan-file", help=plan_help)
     source.add_argument("--request-file", help="UTF-8 request for a non-planning module.")
     _add_prompt_options(s)
     _add_planning_inputs(s, preview=True)
@@ -3887,7 +3889,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--evidence", action="append",
                    help="Check the original observations in order. Repeat for multiple files.")
     s.add_argument("--receipt", required=True, help="JSON summary printed by planning-brief.")
-    s.add_argument("--mission", help="Check the original mission record too.")
+    source = s.add_mutually_exclusive_group()
+    source.add_argument("--mission", help="Check the original mission record too.")
+    source.add_argument("--plan-file", help=plan_help)
     s.add_argument("--context-file", help="Recheck the original planning context and input fingerprint.")
     s.add_argument("--review-summary", action="store_true",
                    help="List reviewed terms, candidate checks, new and reused calls, and recorded token counts.")
@@ -3897,7 +3901,9 @@ def build_parser() -> argparse.ArgumentParser:
         "planning-brief",
         help="Expand a selected mission into a validated scale-adaptive planning brief.",
     )
-    s.add_argument("--mission", required=True, help="JSON mission contract or condition output.")
+    source = s.add_mutually_exclusive_group(required=True)
+    source.add_argument("--mission", help="JSON mission contract or condition output.")
+    source.add_argument("--plan-file", help=plan_help)
     s.add_argument("--output", required=True, help="New JSON output path; existing files are preserved.")
     _add_planning_inputs(s)
     _add_prompt_options(s)

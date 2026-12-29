@@ -27,6 +27,7 @@ from palamedes_sdk.modules import (
     prepare_observation_inputs, run_module, verify_parent_observations,
 )
 from palamedes_sdk.local_files import read_json_object, write_new_json
+from palamedes_sdk.plan_mission import planning_mission_from_plan
 from palamedes_chat import _provider_json, provider_from_config
 from palamedes_evidence_bundle import LANE_CAPS, MAX_TEXT_CHARS, MAX_TOTAL_BYTES
 from palamedes_mission import validate_scale_adaptive_planning_brief
@@ -697,9 +698,17 @@ def _planning_provider(args):
     )
 
 
+def _read_planning_mission(args):
+    path = getattr(args, "plan_file", None)
+    if path is not None:
+        return planning_mission_from_plan(_read_object(path))
+    return _read_object(args.mission) if args.mission is not None else None
+
+
 def cmd_prompt_preview(args: Any) -> None:
-    if (args.module == "planning") != (args.mission is not None):
-        raise ValueError("Use --mission for planning and --request-file for other modules")
+    has_mission = args.mission is not None or getattr(args, "plan_file", None) is not None
+    if (args.module == "planning") != has_mission:
+        raise ValueError("Use --mission or --plan-file for planning and --request-file for other modules")
     resume_path = getattr(args, "resume_review", None)
     version = getattr(args, "module_version", None)
     if version is not None and (args.module == "planning" or resume_path is None):
@@ -711,7 +720,7 @@ def cmd_prompt_preview(args: Any) -> None:
     bind = getattr(args, "bind_inputs", False) or any(
         getattr(args, key, None) is not None for key in
         ("evidence", "evidence_from", "require_evidence_domain", "context_file", "plan_scale", "planning_stage",
-         "expect_context_binding")
+         "expect_context_binding", "plan_file")
     )
     if args.module == "planning":
         mission, options, _ = _planning_command(args)
@@ -756,7 +765,7 @@ def cmd_planning_verify(args: Any) -> None:
             raise ValueError(f"Cannot read planning context: {exc}") from exc
     report = verify_planning_generation(
         _read_object(args.generation), summary.get("receipt"), summary.get("receipt_id"),
-        parents=summary.get("parents", ()), mission_record=_read_object(args.mission) if args.mission else None,
+        parents=summary.get("parents", ()), mission_record=_read_planning_mission(args),
         include_review_summary=getattr(args, "review_summary", False),
         expected_context_binding=getattr(args, "expect_context_binding", None),
         source_policy=_source_policy(args),
@@ -801,7 +810,7 @@ def _read_evidence(paths):
 def _planning_command(args):
     """Read each file once so the preview check and execution use the same data."""
     depth, domains, techniques = _expert_options(args, "planning")
-    mission = _read_object(args.mission)
+    mission = _read_planning_mission(args)
     evidence, parents = None, []
     if getattr(args, "evidence", None):
         evidence, parents = _read_evidence(args.evidence)

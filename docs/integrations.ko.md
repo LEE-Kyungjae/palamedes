@@ -225,6 +225,26 @@ Python 호스트는 `generate_planning_brief`와 `verify_planning_generation`에
 않은 것입니다. 기본 CLI는 저장된 기록을 읽습니다. 외부에서 받은 기록은
 발급자와 자료의 신뢰성을 별도로 확인해야 합니다.
 
+### 기존 작업 공간의 계획 검토하기
+
+목표를 입력한 최신 형식의 계획은
+`python3 -m palamedes prompt-preview --plan-file .palamedes/plan.json`으로 확인합니다.
+파일 경로는 명령을 실행한 폴더를 기준으로 지정합니다. 이 명령은 계획 파일을
+생성하거나 갱신하지 않으며 미리보기에 `input_id`를 포함합니다.
+`planning-brief --expect-preview`와 `planning-verify`에도 같은 `--plan-file`을 지정하세요.
+
+기획안을 생성할 때 모델에 전달할 수 있는 계획 필드는 `goal`, `success_metric`,
+`selected_option`, `constraints`, `non_goals`, `definition_of_done`, `deadline`,
+`planning_horizon`, `review_cadence`, `phase_plan`입니다. 값이 있는 필드만 전달하므로
+해당 내용을 먼저 확인하세요. 검증한 관찰은 `--evidence`로 따로 지정합니다.
+로컬에서는 `updated_at`을 제외한 계획 전체를 대조합니다. 내부 메모만 바뀌어도
+다시 미리 보고 새 검토를 시작하세요. 파이썬에서는 `palamedes_sdk.plan_mission`의
+`planning_mission_from_plan(plan)`으로 같은 입력을 만듭니다.
+
+계획에 빠진 제외 범위가 승인한 미션이나 기획 인계 파일에 있으면 해당 파일을
+`--mission`으로 지정하세요. 이 옵션은 파일 내용 전체를 모델에 보낼 수 있으므로
+작업 공간의 계획 파일에는 쓰지 마세요. 계획만으로 승인이나 실행 권한을 판단할 수 없습니다.
+
 ### 실행 전에 기법과 호출 수 확인하기
 
 `prompt-preview`는 새 요청에 쓸 기법, 적용 방법, 확인 기준과 호출 한도를

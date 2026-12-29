@@ -12,7 +12,8 @@ Identify the decision, the user's wording and constraints, what evidence is avai
 Run `python3 -m palamedes --help` in the trusted checkout or its installed environment. For a source checkout you can also use `python3 palamedes.py`. Check the selected subcommand's help before relying on optional flags.
 
 - For a selected mission, prompt preview, supplied observations, or a saved brief, follow [Mission review](references/module-planning.md). Start with the offline check that fits the request. Skip workspace setup and unrelated plan updates.
-- For a workspace plan, use the workflow below. The default workspace is the current directory. To target another project, put `--workspace "$project"` **before** the subcommand. File arguments still use the command's working directory.
+- To review an existing workspace plan offline, use `prompt-preview --plan-file .palamedes/plan.json` as described in [Mission review](references/module-planning.md). Keep the full plan out of `--mission`.
+- For workspace QA or updates, use the workflow below. The default workspace is the current directory. To target another project, put `--workspace "$project"` **before** the subcommand. File arguments still use the command's working directory.
 - Older copies may have `planning-brief` without `prompt-preview` or `planning-verify`. Use a trusted installation that supports the requested checks. If none is available, keep the original inputs intact, perform the available planning work and state which checks remain. Never substitute a model call for a preview or remove an evidence requirement to make a command run.
 
 ## Work with the workspace plan
