@@ -60,6 +60,7 @@ def _comparison_context_file(args, text):
 
 
 def _verify_report(args):
+    from .context_binding import context_binding
     from .modules import ObservationSet, Outcome
     from .quant_planning import comparison_context, verify_comparison_evidence
     from .quant_research import comparison_observations, verify_quant_comparison
@@ -78,6 +79,7 @@ def _verify_report(args):
         if with_context:
             text = comparison_context(result, samples, evidence=original, **query)
             context_status = _comparison_context_file(args, text)
+            context_status["context_binding"] = context_binding("quant", text, original)
         else:
             verify_comparison_evidence(result, samples, evidence=original, **query)
     elif args.export_evidence is not None:

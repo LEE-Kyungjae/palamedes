@@ -836,18 +836,28 @@ palamedes quant-verify --input input.json --report report.json --evidence pair.j
 차이와 방향, 비교 기록 ID와 해석의 한계까지 기획 모델에 전달해도 되는 경우에 씁니다.
 비공개 입력과 비교 보고서는 Quant 호스트에 두세요.
 
-첫 명령은 비교를 다시 실행해 원문 두 건과 순서를 확인한 뒤 계산 파일을 만듭니다.
-두 번째 명령은 그 파일을 재검증합니다. 기획 호스트에는 `pair.json`과
-`calculation.json`을 함께 전달합니다. 세 번째 명령은 `mission.json`과 두 파일을
-읽어 모델 호출 전에 입력과 검토 비용을 확인합니다.
+Quant 호스트에서 비교를 다시 실행하고 원문 두 건과 순서를 확인한 뒤 계산 파일을
+만듭니다. 두 번째 명령은 그 파일을 재검증하고 `context_binding`을 출력합니다.
+이 값은 계산 파일의 텍스트와 기획에 직접 인용할 Quant 기록의 순서를 함께 식별합니다.
 
 ```sh
 palamedes quant-verify --input input.json --report report.json --evidence pair.json \
   --export-context calculation.json
 palamedes quant-verify --input input.json --report report.json --evidence pair.json \
-  --context-file calculation.json
+  --context-file calculation.json > quant-check.json
+```
+
+기획 호스트에 `pair.json`과 `calculation.json`을 전달하세요. `quant-check.json`은
+출처를 신뢰할 수 있는 경로로 받아야 합니다. 세 파일을 모두 바꿀 수 있다면 이 대조만으로
+교체를 알아낼 수 없습니다. 아래처럼 대조값을 읽어 첫 미리보기부터 지정하세요.
+
+```sh
+binding="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["context_binding"])' < quant-check.json)"
+```
+
+```sh
 palamedes prompt-preview --mission mission.json --evidence pair.json --context-file calculation.json \
-  --expert-domain quant --expert-depth 2 --planning-stage direction > preview.json
+  --expect-context-binding "$binding" --expert-domain quant --expert-depth 2 --planning-stage direction > preview.json
 ```
 
 아래 첫 명령은 모델을 호출합니다. 미리보기 후에 파일이나 옵션이 바뀌면 호출 전에
@@ -856,11 +866,21 @@ palamedes prompt-preview --mission mission.json --evidence pair.json --context-f
 
 ```sh
 palamedes planning-brief --mission mission.json --evidence pair.json --context-file calculation.json \
-  --expert-domain quant --expert-depth 2 --planning-stage direction --expect-preview preview.json \
-  --output generation.json > receipt.json
+  --expect-context-binding "$binding" --expert-domain quant --expert-depth 2 --planning-stage direction \
+  --expect-preview preview.json --output generation.json > receipt.json
 palamedes planning-verify --mission mission.json --generation generation.json --receipt receipt.json \
-  --evidence pair.json --context-file calculation.json
+  --evidence pair.json --context-file calculation.json --expect-context-binding "$binding"
 ```
+
+`context_binding_checked`가 참이면 생산 모듈에서 받은 값과 일치합니다. 재검증에는
+원래 미션과 맥락이 필요합니다. 같은 모듈의 관찰 추가·누락·순서 변경은 거부합니다.
+DataGround 수집처럼 다른 모듈이 직접 제공하는 근거는 함께 쓸 수 있습니다.
+그 근거의 허용 버전과 필수 여부는 출처 정책으로, 전체 입력은 미리보기로 확인하세요.
+검토를 재개할 때도 같은 대조값을 지정합니다.
+
+SDK를 쓰는 생산 모듈에서는 계산을 확인한 뒤
+`palamedes_sdk.context_binding.context_binding("quant", context, pair)`로 값을
+얻습니다. 기획 미리보기·생성·검증에는 이 값을 `expected_context_binding`으로 넘깁니다.
 
 Python에서는 `palamedes_sdk.quant_planning.comparison_context(result, samples,
 evidence=pair, **query)`의 반환값을 기획 미리보기와 생성, 검증의 `context`로 쓰고
