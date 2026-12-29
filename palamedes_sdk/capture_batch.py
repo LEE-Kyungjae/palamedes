@@ -10,6 +10,7 @@ from palamedes_observe import fingerprint
 
 from .evidence_modules import capture_to_quant
 from .modules import Outcome, _check_data, verify_receipt_chain
+from .recording import Recorder, require_recorder
 
 
 @dataclass(frozen=True)
@@ -68,22 +69,21 @@ def _unique_submissions(submissions):
 
 def capture_batch_to_quant(
     submissions: Iterable[CaptureSubmission], *, cutoff: str, verify_link: Callable,
-    from_capture: Callable, record: Callable[[dict], None], require_entitlement=None, stored_artifact=None,
+    from_capture: Callable, record: Recorder, require_entitlement=None, stored_artifact=None,
 ) -> CaptureBatch:
     """Check one finite batch. Each run rechecks access, file contents and the decision cutoff.
 
     Resolve conflicting submissions before any host calls. Once checks start, the host
     keeps its individual receipts even if a later item fails. Only a complete batch is returned.
     """
-    if not callable(record):
-        raise TypeError("A receipt recorder is required")
+    require_recorder(record)
     pending, order = _unique_submissions(submissions)
     identities, by_evidence = {}, {}
     receipts = []
 
     def remember(receipt):
         receipts.append(deepcopy(receipt))
-        record(receipt)
+        return record(receipt)
 
     for key, (_, item) in pending.items():
         receipts.clear()

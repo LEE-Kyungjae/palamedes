@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Callable
-
 from palamedes_observe import fingerprint
 
 from .evidence_modules import _instant, _text
 from .expert_domains import COLLECTION
 from .modules import InputChecks, Module, Outcome, run_module
+from .recording import Recorder
 
 
 CONTRACT = "palamedes-storage-reconciliation/1"
@@ -114,7 +113,7 @@ def storage_reconciliation_module(*, share: bool = False) -> Module:
                   observation_fields=("evidence_id", "statement") if share else None)
 
 
-def check_storage_snapshot(snapshot: dict, *, cutoff: str, record: Callable, share: bool = False) -> Outcome:
+def check_storage_snapshot(snapshot: dict, *, cutoff: str, record: Recorder, share: bool = False) -> Outcome:
     """Verify aggregate consistency and availability. The host owns source authenticity and access."""
     return run_module(storage_reconciliation_module(share=share), "Storage Reconciliation",
                       {"snapshot": snapshot, "cutoff": cutoff}, record=record)

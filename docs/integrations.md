@@ -83,6 +83,23 @@ and receipts while keeping storage paths and raw rows local. The host must
 authorize disclosure of the statement and IDs. The example checks metadata,
 leaving verification of raw bytes and producer identity to the host.
 
+Use synchronous callbacks for receipts (`record`), module review checkpoints
+(`checkpoint`) and planning checkpoints (`review_checkpoint`). Return `None`
+or `True` once the host accepts the write. A callback such as `list.append`
+already returns `None`. If the underlying store returns an ID or byte count,
+check it in the callback and return `True` on success. Returning `False` or
+any other value raises [`RecordRejectedError`](../palamedes_sdk/recording.py).
+Exceptions from the store propagate to the caller. If the module already failed
+and the host declines its failure receipt, the original error propagates with
+the refusal in its `__notes__`.
+
+A rejected receipt stops delivery of the outcome. Earlier writes and completed
+calls still count. For example, if collection declines the first receipt, Quant
+never converts that row. A refused checkpoint stops the review before another
+model call. Resume from the last checkpoint the host actually saved and include
+the failed attempt in your cost accounting. A successful callback alone cannot
+prove that a host will retain the data after a restart.
+
 For a configured model, pass the observation file to `planning-brief --evidence`.
 Use a new `--output` path and save the command's JSON output as the receipt for
 `planning-verify`. The model receives the statement during drafting and revision.

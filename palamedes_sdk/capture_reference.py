@@ -9,6 +9,7 @@ from palamedes_observe import fingerprint
 
 from .evidence_modules import _check_quant_row, _collect_capture, _convert_capture
 from .modules import Outcome, _check_data, _fingerprint_id
+from .recording import Recorder, confirm_recorded, require_recorder
 
 
 CONTRACT = "palamedes-capture-reference/1"
@@ -20,7 +21,7 @@ def _reference_id(source, row):
 
 
 def capture_for_quant(
-    capture: dict, artifact: dict, row: dict, *, verify_link: Callable, record: Callable,
+    capture: dict, artifact: dict, row: dict, *, verify_link: Callable, record: Recorder,
     store: Callable[[str, Outcome, dict], Optional[bool]], capture_record=None,
 ) -> dict:
     """Verify the link and save the private source and row in the collection host.
@@ -28,25 +29,23 @@ def capture_for_quant(
     The store confirms acceptance with None or True. Hosts own retention and access control.
     The reference grants no rights and says nothing about a particular decision cutoff.
     """
-    if not callable(store):
-        raise TypeError("A private capture store is required")
+    require_recorder(store, "private capture")
     snapshot = deepcopy(row)
     source = _collect_capture(capture, artifact, capture_record, verify_link, record)
     identity = _reference_id(source, snapshot)
     _check_quant_row(source.output, snapshot)
-    accepted = store(identity, source, snapshot)
-    if accepted is not None and accepted is not True:
-        raise ValueError("Capture store rejected the snapshot")
+    confirm_recorded(store(identity, source, snapshot), "Capture store")
     return {"contract": CONTRACT, "reference_id": identity}
 
 
 def quant_from_reference(
     reference: dict, *, resolve: Callable[[str], tuple[Outcome, dict]], cutoff: str,
-    from_capture: Callable, record: Callable, use=None, require_entitlement=None, stored_artifact=None,
+    from_capture: Callable, record: Recorder, use=None, require_entitlement=None, stored_artifact=None,
 ) -> tuple[Outcome, dict]:
     """Resolve an authorized source and recheck the row for this use. Return the result and its parent receipt."""
-    if not callable(record) or not callable(resolve):
-        raise TypeError("A receipt recorder and capture resolver are required")
+    require_recorder(record)
+    if not callable(resolve):
+        raise TypeError("A capture resolver is required")
     if (not isinstance(reference, dict) or set(reference) != {"contract", "reference_id"}
             or reference["contract"] != CONTRACT or not _fingerprint_id(reference["reference_id"])):
         raise ValueError("Invalid capture reference")

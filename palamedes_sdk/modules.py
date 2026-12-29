@@ -12,6 +12,7 @@ from palamedes_observe import fingerprint
 
 from .expert_prompt import PromptProfile, SelectionContext, Technique, expert_prompt
 from .expert_review import verify_module_prompt
+from .recording import Recorder, RecordRejectedError, confirm_recorded, require_recorder
 
 
 CONTRACT = "palamedes-module/1"
@@ -423,11 +424,10 @@ def prepare_observation_inputs(
 def run_module(module: Module, request: str, inputs: dict, *,
                prepared_prompt: Optional[dict] = None,
                selection: SelectionContext = SelectionContext(),
-               record: Callable[[dict], None], enabled: bool = True,
+               record: Recorder, enabled: bool = True,
                parent: Optional[Union[Outcome, Observation, ObservationSet]] = None) -> Outcome:
     """Only publish a verified result after the host accepts its receipt."""
-    if not callable(record):
-        raise TypeError("A receipt recorder is required")
+    require_recorder(record)
     receipt = {
         "contract": CONTRACT, "domain": module.domain, "version": module.version,
         "parent_id": None, "execution_authority_issued": False,
@@ -482,8 +482,16 @@ def run_module(module: Module, request: str, inputs: dict, *,
     except Exception as exc:
         # Provider errors may include access details or request content.
         receipt.update(status="rejected", phase=phase, error_type=type(exc).__name__)
-        record(deepcopy(receipt))
+        response = record(deepcopy(receipt))
+        try:
+            confirm_recorded(response, "Receipt recorder")
+        except RecordRejectedError as refusal:
+            # Preserve the original error and its cause. Python 3.11+ also
+            # displays these notes in the traceback.
+            notes = vars(exc).setdefault("__notes__", [])
+            if isinstance(notes, list):
+                notes.append(str(refusal))
         raise
     outcome = Outcome(receipt, output, fingerprint(receipt))
-    record(deepcopy(receipt))
+    confirm_recorded(record(deepcopy(receipt)), "Receipt recorder")
     return outcome
