@@ -172,6 +172,25 @@ SDK의 `preview_module_prompt(module, request, depth=3, reserved_calls=2)`처럼
 실행 후 `request_id`와 `guidance_id`를 실행 기록과 대조하세요. 미리보기는
 요청 원문을 출력하지 않지만 선택한 용어표의 지침과 출처는 표시합니다.
 
+### 검토할 기법 수 제한하기
+
+첫 번째 미리보기 예제에 `--expert-term-limit 1`을 추가하면 후보 세 개 중 하나를
+고르는 `D2b` 단계가 생깁니다. 깊이 2에서 기획까지 최소 7회, 보정이 필요하면
+총 9회를 호출합니다. 미리보기는 후보와 예상 단계까지만 보여 줍니다.
+
+`planning-brief`에서도 깊이 2~4와 양의 정수 상한을 함께 지정합니다.
+상한을 생략하거나 후보 수가 상한 이하면 선별 호출은 없습니다. 후보는 최대
+세 개입니다. 기획 SDK는 `expert_term_limit`, 공통 검토 SDK는 `term_limit`을 받습니다.
+호스트는 `D2b`에서 `{"terms": ["Point-in-Time Analysis"]}`처럼 후보 이름을
+원래 철자로 한 개 이상, 상한 이내에서 중복 없이 반환합니다. 이후 단계에는
+처음 고른 순서대로 선별한 기법과 `D2`에서 받은 뜻을 전달합니다.
+
+`receipt.terms`에는 처음 찾은 후보가 남습니다. 상한을 둔 검토의 최종 선택은
+기획 실행과 재검증 결과의 `reviewed_terms`에서 확인합니다. 선별 단계가 있었다면
+저장한 기획 파일의 `expert_candidates`에 전체 후보가, `expert_prompt.techniques`에
+초안과 수정에 전달한 기법이 있습니다. 상한이 바뀌면 처음부터 검토합니다.
+깊이 2에서 `D2b`를 거쳤다면 첫 평가 파일은 `05-D6.json`입니다.
+
 ### 중단된 기획 검토 이어서 실행하기
 
 검토 단계를 저장하려면 `planning-brief`에 `--review-checkpoints <새 디렉터리>`와

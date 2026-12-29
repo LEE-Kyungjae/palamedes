@@ -84,6 +84,38 @@ class ExpertCliTests(unittest.TestCase):
         self.assertNotIn("Traceback", response.stderr)
         return response.stderr
 
+    def test_shortlist_budget_checkpoint_and_verified_candidates(self):
+        steps = self.root / "steps"
+        args = ("--expert-domain", "verification", "--expert-domain", "quant", "--expert-depth", "2",
+                "--expert-catalog", str(self.table), "--expert-term-limit", "1")
+        preview = subprocess.run(
+            [sys.executable, "-B", str(CLI), "prompt-preview", "--mission", str(self.mission), *args],
+            text=True, capture_output=True, timeout=20, cwd=self.root,
+        )
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertEqual(json.loads(preview.stdout)["calls"]["minimum"], 7)
+        self.assertIn("budget", self.cli(*args, "--max-calls", "6", success=False))
+        self.assertFalse(self.calls)
+        self.assertFalse(self.output.exists())
+        selected = "Point-in-Time Analysis"
+        self.responses[:0] = [
+            {"text": "Identify the observation cutoff"},
+            {"Regression Testing": "repeat the check", "Scope Control": "choose the scope",
+             selected: "use known data only"},
+            {"terms": [selected]}, {"text": f"Use {selected} to exclude future data."},
+            {"pass": True, "issues": []},
+        ]
+        summary = self.cli(*args, "--max-calls", "7", "--review-checkpoints", str(steps))
+        self.assertEqual(summary["reviewed_terms"], [selected])
+        self.assertEqual(len(summary["receipt"]["terms"]), 3)
+        self.assertTrue((steps / "03-D2b.json").is_file())
+        for payload in self.calls[3:5]:
+            self.assertEqual(payload["meanings"], {selected: "use known data only"})
+        for payload in self.calls[5:]:
+            self.assertEqual([t["term"] for t in payload["expert_prompt"]["techniques"]], [selected])
+        self.assertEqual(self.verify_saved(summary)["reviewed_terms"], [selected])
+        self.assertEqual(len(self.calls), 7)
+
     def test_domain_opt_in_and_receipt(self):
         summary = self.cli("--expert-catalog", str(self.table), "--expert-domain", "verification",
                            "--expert-domain", "quant", "--max-calls", "2")
