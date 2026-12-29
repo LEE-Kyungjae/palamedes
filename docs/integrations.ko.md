@@ -104,6 +104,51 @@ Python에서는 `generate_planning_brief`에 `supporting_domains=("quant", "coll
 명시한 제약에 따라 기법을 뺄 수 있습니다. `planning-verify`에 `--mission`을 지정하면
 필드와 기법의 연결도 다시 확인합니다. 깊이 2~4에서는 이 선택으로 호출이 늘 수 있습니다.
 
+### 중단된 기획 검토 이어서 실행하기
+
+검토 단계를 저장하려면 `planning-brief`에 `--review-checkpoints <새 디렉터리>`와
+`--expert-depth 2`, `3`, `4` 중 하나를 지정합니다. 요청에 맞는 기법이 있어야 합니다.
+예를 들어 깊이 2에서 첫 평가까지 마쳤다면 같은 입력과 모델로
+`--resume-review <디렉터리>/04-D6.json`을 지정하세요. 이후 단계도 저장하려면
+`--review-checkpoints`에 다른 새 디렉터리를 지정합니다.
+
+각 파일에는 그 시점까지 검증한 응답과 사용량이 들어 있습니다. 응답에 미션 내용이
+포함될 수 있으므로 비공개로 보관하세요. 미션, 문맥, 근거, 기획 단계와 규모, 모델,
+선택한 기법 또는 검토 지시가 달라지면 새로 실행합니다. 초안과 수정은 항상 새로
+생성합니다. 전체 `call_count`에는 이전 호출도 포함됩니다. 재개한 실행에서는
+`review_resume.reused_calls`와 `review_resume.new_calls`를 확인하세요.
+응답을 받지 못했거나 형식 오류로 저장하지 못한 호출의 과금은 제공자 기록으로 확인합니다.
+
+### 다른 모듈에서 전문 기법 검토하기
+
+호스트가 공유해도 되는 요청문과 `invoke(stage, payload)` 함수를 준비합니다. 함수는
+각 단계에 새 문맥을 사용하고 JSON 객체를 반환합니다. `verify_link`, `capture`,
+`artifact`는 수집 호스트의 검증 함수와 입력입니다.
+
+```python
+from palamedes_sdk.evidence_modules import collection_module
+from palamedes_sdk.expert_review import prepare_module_prompt, verify_module_prompt
+from palamedes_sdk.modules import run_module
+
+module = collection_module(verify_link)
+request = "Check the Source Capture."
+saved, receipts = [], []
+packet = prepare_module_prompt(module, request, invoke, depth=2, max_calls=6, checkpoint=saved.append)
+outcome = run_module(module, request, {"capture": capture, "artifact": artifact},
+                     record=receipts.append, prepared_prompt=packet)
+if packet is not None:
+    verify_module_prompt(module, request, packet, outcome=outcome)
+```
+
+기법이 일치하지 않거나 깊이가 0이면 검토 호출 없이 `None`을 반환합니다. 로컬 기법도
+끄려면 `run_module`에 `enabled=False`를 지정합니다. 검토 입력에는 요청문과 기법,
+필요한 앞 단계 응답만 들어갑니다. 수집과 Quant의 검증 기준은 그대로 적용됩니다.
+단계별 기록을 보존한 호스트는 같은 검토에 `resume=saved[-1]`을 사용할 수 있습니다.
+`review_call_budget(guidance, depth=2)`의 `minimum`과 `with_repair`는 각각
+최소 호출 수와 한 차례 보정까지 포함한 호출 수입니다.
+
+### 검토 기록 확인하기
+
 기획 모듈 버전 2는 모델의 단계별 응답을 `expert_stages`에, 각 단계의 입출력 지문을
 `expert_review.calls`에 저장합니다. 공통 원문의 지문은 `expert_review.request_id`에
 있습니다. 원문까지 대조하려면 `--mission`을 지정하세요. 후보별 누락 용어는

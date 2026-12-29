@@ -3830,6 +3830,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--expert-catalog", help="Read additional techniques from an expert-terminology TSV.")
     s.add_argument("--evidence", help="Local module outcome with a verified observation and parent receipts.")
     s.add_argument("--max-calls", type=int, help="Limit model calls across refinement and both planning steps.")
+    s.add_argument("--review-checkpoints", help="Save validated review stages in a new private directory.")
+    s.add_argument("--resume-review", help="Continue from a saved planning review checkpoint file.")
     s.add_argument("--provider", choices=available_providers, default="codex")
     s.add_argument("--model", default="")
     s.add_argument("--provider-base-url", default="")

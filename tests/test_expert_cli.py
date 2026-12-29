@@ -262,6 +262,59 @@ class ExpertCliTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 4)
         self.assertFalse(self.output.exists())
 
+    def test_resume_after_budget_stop_preserves_usage_and_rechecks_before_planning(self):
+        first, resumed = self.root / "first", self.root / "resumed"
+        flags = ["--expert-depth", "2", "--expert-domain", "quant"]
+        self.responses[:0] = [{"text": "criteria"}, {"Point-in-Time Analysis": "cutoff"},
+                              {"text": "missing"}, {"pass": True, "issues": []},
+                              {"text": "Apply Point-in-Time Analysis"}, {"pass": True, "issues": []}]
+        self.cli(*flags, "--review-checkpoints", str(first), "--max-calls", "7", success=False)
+        self.assertEqual([item["stage"] for item in self.calls], ["D1", "D2", "D5", "D6"])
+        self.assertFalse(self.output.exists())
+        saved = {path.name: path.read_bytes() for path in first.iterdir()}
+        self.assertEqual(set(saved), {"01-D1.json", "02-D2.json", "03-D5.json", "04-D6.json"})
+        if os.name == "posix":
+            self.assertEqual(first.stat().st_mode & 0o077, 0)
+            self.assertTrue(all(path.stat().st_mode & 0o077 == 0 for path in first.iterdir()))
+        path = first / "04-D6.json"
+        state = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(len(state["usage"]), 4)
+        self.assertNotIn(self.endpoint, str(state))
+        again = [*flags, "--resume-review", str(path), "--max-calls", "8"]
+        for wrong in (["--model", "different"], ["--expert-depth", "3"], ["--plan-scale", "service"],
+                      ["--review-checkpoints", str(first)], ["--max-calls", "6"]):
+            with self.subTest(wrong=wrong):
+                self.cli(*again, *wrong, success=False)
+                self.assertEqual(len(self.calls), 4)
+        summary = self.cli(*again, "--review-checkpoints", str(resumed))
+        self.assertEqual({item.name for item in resumed.iterdir()}, {"05-D7.json", "06-D6b.json"})
+        self.assertEqual({p.name: p.read_bytes() for p in first.iterdir()}, saved)
+        self.assertEqual([item["stage"] for item in self.calls[4:6]], ["D7", "D6b"])
+        self.assertEqual(summary["call_count"], 8)
+        self.assertEqual(summary["review_resume"]["reused_calls"], 4)
+        self.assertEqual(summary["review_resume"]["new_calls"], 4)
+        output = json.loads(self.output.read_text(encoding="utf-8"))
+        self.assertEqual(output["provider_usage"][:4], state["usage"])
+        self.assertEqual(self.verify_saved(summary)["review_resume"], summary["review_resume"])
+        self.assertEqual(len(self.calls), 8)
+
+    def test_checkpoint_preflight_and_malformed_response_do_not_overwrite_output(self):
+        folder = self.root / "progress"
+        base = ["--expert-domain", "quant", "--review-checkpoints", str(folder)]
+        self.cli(*base, success=False)
+        self.cli(*base, "--expert-depth", "2", "--max-calls", "5", success=False)
+        self.assertFalse(folder.exists())
+        self.assertFalse(self.calls)
+        self.responses[:0] = [{"text": "criteria"}, {"unknown": "invalid"}]
+        self.cli(*base, "--expert-depth", "2", success=False)
+        self.assertEqual([p.name for p in folder.iterdir()], ["01-D1.json"])
+        self.assertEqual(len(self.calls), 2)
+        existing = (folder / "01-D1.json").read_bytes()
+        self.cli(*base, "--expert-depth", "2", success=False)
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual((folder / "01-D1.json").read_bytes(), existing)
+        self.assertFalse(self.output.exists())
+
 
 class ExpertSelectionTests(unittest.TestCase):
     def test_first_match_per_requested_domain_before_repeats(self):

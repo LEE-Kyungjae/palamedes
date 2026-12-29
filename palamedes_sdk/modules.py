@@ -10,6 +10,7 @@ from typing import Callable, Optional, Union
 from palamedes_observe import fingerprint
 
 from .expert_prompt import SelectionContext, Technique, _normalized, expert_prompt
+from .expert_review import verify_module_prompt
 
 
 CONTRACT = "palamedes-module/1"
@@ -186,6 +187,7 @@ class Outcome:
 
 
 def run_module(module: Module, request: str, inputs: dict, *,
+               prepared_prompt: Optional[dict] = None,
                selection: SelectionContext = SelectionContext(),
                record: Callable[[dict], None], enabled: bool = True,
                parent: Optional[Union[Outcome, Observation]] = None) -> Outcome:
@@ -215,6 +217,12 @@ def run_module(module: Module, request: str, inputs: dict, *,
             snapshot["upstream"] = consume(module.upstream_domain)
             receipt["parent_id"] = parent.receipt_id
         receipt["input_id"] = fingerprint(snapshot)
+        if prepared_prompt is not None:
+            if not enabled:
+                raise ValueError("Cannot use a reviewed prompt when guidance is disabled")
+            prepared = deepcopy(prepared_prompt)
+            reviewed = verify_module_prompt(module, request, prepared, selection=selection)
+            receipt["module_prompt_id"] = fingerprint(prepared)
         if module.check_input is not None:
             verdict = module.check_input(deepcopy(snapshot))
             if verdict is not None and verdict is not True:
@@ -223,6 +231,8 @@ def run_module(module: Module, request: str, inputs: dict, *,
                                  supporting_domains=module.supporting_domains, selection=selection)
         receipt["terms"] = [item["term"] for item in guidance.get("techniques", [])]
         receipt["guidance_id"] = fingerprint(guidance)
+        if prepared_prompt is not None:
+            guidance = reviewed
         phase = "execute"
         output = deepcopy(module.execute(deepcopy(snapshot), guidance))
         phase = "verify"
