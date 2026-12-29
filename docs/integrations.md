@@ -180,6 +180,26 @@ Both functions work offline. Compare `request_id` and `guidance_id` with the
 receipt after execution. The report omits the request text and includes actions,
 checks and sources from the selected techniques.
 
+### Limiting the number of techniques
+
+Add `--expert-term-limit 1` to the first preview example to select one of the
+three candidates at `D2b`. At depth 2, planning then takes seven calls, or nine
+with a repair. The preview lists the candidates and stages without running them.
+
+Use the same option on `planning-brief` with a positive integer and depth 2–4.
+Omitting the limit or matching at most that many candidates skips the selection
+call. Local matching still returns at most three techniques. In Python, use
+`expert_term_limit` for planning and `term_limit` for the shared review functions.
+A host should return a `D2b` response such as `{"terms": ["Point-in-Time Analysis"]}`.
+Choose one or more distinct candidate names up to the limit, with exact spelling.
+Subsequent stages use the original ranking and the selected terms' meanings from `D2`.
+
+`receipt.terms` lists the initial candidates. For a review with a limit, check
+`reviewed_terms` in the planning and verification summaries. After `D2b`, the
+generation retains all candidates in `expert_candidates`. The draft and revision
+use the shortlist in `expert_prompt.techniques`. Changing the limit requires a
+fresh review. With `D2b` at depth 2, the first evaluation file is `05-D6.json`.
+
 ### Resuming a planning review
 
 Pass `--review-checkpoints <new-directory>` and `--expert-depth` 2, 3 or 4 to

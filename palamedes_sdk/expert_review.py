@@ -9,7 +9,9 @@ from typing import Callable, Optional
 
 from palamedes_observe import fingerprint
 
-from .expert_prompt import SelectionContext, expert_prompt, refine_prompt, verify_refinement
+from .expert_prompt import (
+    SelectionContext, applied_guidance, expert_prompt, refine_prompt, review_shortlist_required, verify_refinement,
+)
 
 
 _CHECKPOINT = "palamedes-review-checkpoint/1"
@@ -24,16 +26,19 @@ class ReviewBudget:
     with_repair: int
 
 
-def _review_stages(guidance, depth):
-    if type(depth) is not int or depth not in (0, 2, 3, 4):
-        raise ValueError("Expected depth 0, 2, 3 or 4")
+def _review_stages(guidance, depth, term_limit):
+    narrow = review_shortlist_required(guidance, depth, term_limit)
     if not guidance or not depth:
         return [], []
-    return [f"D{i}" for i in range(1, depth + 1)] + ["D5", "D6"], ["D7", "D6b"]
+    preparation = [f"D{i}" for i in range(1, depth + 1)]
+    if narrow:
+        preparation.insert(2, "D2b")
+    return preparation + ["D5", "D6"], ["D7", "D6b"]
 
 
-def review_call_budget(guidance: dict, *, depth: int, reserved_calls: int = 0) -> ReviewBudget:
-    stages, repair = _review_stages(guidance, depth)
+def review_call_budget(guidance: dict, *, depth: int, reserved_calls: int = 0,
+                       term_limit: Optional[int] = None) -> ReviewBudget:
+    stages, repair = _review_stages(guidance, depth, term_limit)
     if type(reserved_calls) is not int or reserved_calls < 0:
         raise ValueError("Expected a nonnegative number of reserved calls")
     minimum = len(stages) + reserved_calls
@@ -67,7 +72,7 @@ def _restore(resume, binding_id, limit):
 
 def run_prompt_review(
     request: str, guidance: dict, invoke: Callable[[str, dict], dict], *,
-    depth: int, max_calls: Optional[int] = None, reserved_calls: int = 0,
+    depth: int, max_calls: Optional[int] = None, reserved_calls: int = 0, term_limit: Optional[int] = None,
     checkpoint: Optional[Callable[[dict], None]] = None, resume: Optional[dict] = None,
     scope: Optional[dict] = None,
 ) -> dict:
@@ -76,12 +81,15 @@ def run_prompt_review(
     The cap counts completed stages across runs. A provider failure before a response
     has no stage to save. Hosts must separately account for any such billed attempts.
     """
-    budget = review_call_budget(guidance, depth=depth, reserved_calls=reserved_calls)
+    budget = review_call_budget(guidance, depth=depth, reserved_calls=reserved_calls, term_limit=term_limit)
     if max_calls is not None and (type(max_calls) is not int or max_calls < budget.minimum):
         raise ValueError(f"Model call budget requires at least {budget.minimum} calls for this request")
     if checkpoint is not None and not callable(checkpoint):
         raise TypeError("Expected a checkpoint recorder")
-    binding = fingerprint({"request": request, "guidance": guidance, "depth": depth, "scope": scope})
+    parameters = {"request": request, "guidance": guidance, "depth": depth, "scope": scope}
+    if term_limit is not None:
+        parameters["term_limit"] = term_limit
+    binding = fingerprint(parameters)
     steps = _restore(resume, binding, budget.with_repair - reserved_calls)
     completed = len(steps)
     index = 0
@@ -111,7 +119,8 @@ def run_prompt_review(
             state = {"contract": _CHECKPOINT, "binding_id": binding, "steps": deepcopy(steps)}
             checkpoint(dict(state, checkpoint_id=fingerprint(state)))
 
-    result = refine_prompt(request, guidance, stage_call, depth=depth, on_validated=save_validated)
+    result = refine_prompt(request, guidance, stage_call, depth=depth, term_limit=term_limit,
+                           on_validated=save_validated)
     if len(steps) != index:
         raise ValueError("Unexpected steps after the final review")
     return result
@@ -131,6 +140,7 @@ def _advice(module, request, selection):
 def preview_module_prompt(
     module, request: str, *, depth: Optional[int] = None, reserved_calls: int = 0,
     max_calls: Optional[int] = None, selection: SelectionContext = SelectionContext(),
+    term_limit: Optional[int] = None,
 ) -> dict:
     """Describe a fresh run from a Module or PromptProfile without invoking any host callbacks."""
     if not isinstance(request, str):
@@ -139,10 +149,11 @@ def preview_module_prompt(
         raise ValueError("Expected a nonnegative call limit")
     guidance = {} if depth == 0 else _advice(module, request, selection)
     review_depth = 0 if depth is None else depth
-    budget = review_call_budget(guidance, depth=review_depth, reserved_calls=reserved_calls)
-    stages, repair = _review_stages(guidance, review_depth)
+    budget = review_call_budget(guidance, depth=review_depth, reserved_calls=reserved_calls, term_limit=term_limit)
+    stages, repair = _review_stages(guidance, review_depth, term_limit)
     return {
         "contract": "palamedes-prompt-preview/1", "domain": module.domain, "depth": depth,
+        **({"term_limit": term_limit} if term_limit is not None else {}),
         "request_id": fingerprint(request), "guidance_id": fingerprint(guidance), "guidance": guidance,
         "review_stages": stages, "repair_stages": repair,
         "calls": {
@@ -158,11 +169,12 @@ def prepare_module_prompt(
     module, request: str, invoke: Callable[[str, dict], dict], *, depth: int,
     max_calls: Optional[int] = None, selection: SelectionContext = SelectionContext(),
     checkpoint: Optional[Callable[[dict], None]] = None, resume: Optional[dict] = None,
+    term_limit: Optional[int] = None,
 ) -> Optional[dict]:
     """Review a host-approved request separately from capture, conversion or other execution."""
     guidance = _advice(module, request, selection) if depth else {}
     scope = _module_scope(module)
-    result = run_prompt_review(request, guidance, invoke, depth=depth, max_calls=max_calls,
+    result = run_prompt_review(request, guidance, invoke, depth=depth, max_calls=max_calls, term_limit=term_limit,
                                checkpoint=checkpoint, resume=resume, scope=scope)
     if not result["stages"]:
         return None
@@ -190,4 +202,4 @@ def verify_module_prompt(
                 or receipt.get("module_prompt_id") != fingerprint(packet)
                 or receipt.get("terms") != [item["term"] for item in guidance["techniques"]]):
             raise ValueError("Module receipt does not match the reviewed prompt")
-    return dict(guidance, reviewed_prompt=packet["prompt"])
+    return applied_guidance(guidance, packet["review"], packet["prompt"])

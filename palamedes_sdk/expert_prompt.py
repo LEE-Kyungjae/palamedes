@@ -201,11 +201,43 @@ def expert_prompt(request: str, domain: str, techniques: Iterable[Technique], *,
     }
 
 
-def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], dict],
-                  *, depth: int, on_validated: Optional[Callable[[str], None]] = None) -> dict:
-    """Run independent host calls. Never execute or replace the original request."""
+def review_shortlist_required(guidance: dict, depth: int, term_limit: Optional[int]) -> bool:
+    """Use the same selection rule for preflight, fresh calls and replay."""
     if type(depth) is not int or depth not in (0, 2, 3, 4):
         raise ValueError("Expected depth 0, 2, 3 or 4")
+    if term_limit is None:
+        return False
+    if type(term_limit) is not int or term_limit < 1 or not depth:
+        raise ValueError("A positive term limit requires review depth 2, 3 or 4")
+    if not guidance:
+        return False
+    # Direct review callers can supply guidance without constructing a PromptProfile.
+    items = guidance.get("techniques") if isinstance(guidance, dict) else None
+    if (not isinstance(items, (list, tuple)) or not items
+            or not all(isinstance(item, dict) and isinstance(item.get("term"), str)
+                       and item["term"].strip() for item in items)):
+        raise ValueError("A term limit requires named techniques")
+    if len({_normalized(item["term"]) for item in items}) != len(items):
+        raise ValueError("Duplicate candidate technique")
+    return len(items) > term_limit
+
+
+def _retain(guidance, terms):
+    return dict(guidance, techniques=[item for item in guidance["techniques"] if item["term"] in terms])
+
+
+def applied_guidance(guidance: dict, review: dict, prompt: str) -> dict:
+    """Return only the selected techniques after generation or verified replay."""
+    if "selected_terms" in review:
+        guidance = _retain(guidance, review["selected_terms"])
+    return dict(guidance, reviewed_prompt=prompt)
+
+
+def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], dict],
+                  *, depth: int, term_limit: Optional[int] = None,
+                  on_validated: Optional[Callable[[str], None]] = None) -> dict:
+    """Run independent host calls. Never execute or replace the original request."""
+    narrow = review_shortlist_required(guidance, depth, term_limit)
     if not depth or not guidance:
         return {"prompt": request, "stages": {}}
 
@@ -247,6 +279,22 @@ def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], di
     if set(meanings) != set(terms) or not all(isinstance(v, str) and v.strip() for v in meanings.values()):
         raise ValueError("Invalid D2 technique mapping")
     validated("D2")
+    if narrow:
+        choice = call("D2b", 'Choose the most relevant original names. Return only {"terms": ["exact name"]} '
+                      "with one to term_limit distinct names. Do not add terms or rewrite meanings.",
+                      criteria=criteria, meanings=meanings, term_limit=term_limit)
+        selected = choice.get("terms")
+        if (set(choice) != {"terms"} or not isinstance(selected, list) or not 1 <= len(selected) <= term_limit
+                or not all(isinstance(name, str) and name in meanings for name in selected)
+                or len(set(selected)) != len(selected)):
+            raise ValueError("Invalid D2b shortlist")
+        # Retain the local ranking and the exact meanings supplied by D2.
+        terms = [term for term in terms if term in selected]
+        meanings = {term: meanings[term] for term in terms}
+        guidance = _retain(guidance, terms)
+        validated("D2b")
+    if term_limit is not None:
+        review_record.update(version="expert-review/2", term_limit=term_limit, selected_terms=terms)
     rules = {}
     if depth >= 3:
         rules["rules"] = write("D3", "Group actions and checks by target.", meanings=meanings)
@@ -285,7 +333,7 @@ def verify_refinement(guidance: dict, stages: dict, review: dict, prompt: str, *
             or not re.fullmatch(r"[0-9a-f]{64}", review["request_id"])):
         raise ValueError("Invalid expert review record")
     replay = refine_prompt(request or "", guidance, lambda stage, inputs: stages.get(stage),
-                           depth=review.get("depth"))
+                           depth=review.get("depth"), term_limit=review.get("term_limit"))
     if replay["stages"] != stages or replay["prompt"] != prompt:
         raise ValueError("Expert review stage or selected prompt mismatch")
     expected = replay["review"]

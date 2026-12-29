@@ -12,6 +12,12 @@ _CONTRACT = "palamedes-planning-inputs/1"
 _OPTIONS = ("plan_scale", "planning_stage", "expert_depth", "max_calls")
 
 
+def _input_spec(values):
+    if "expert_term_limit" in values:
+        return "palamedes-planning-inputs/2", (*_OPTIONS, "expert_term_limit")
+    return _CONTRACT, _OPTIONS
+
+
 def _decision(result):
     """Validate the host's recorded verdict. No verdict is inferred from a valid structure."""
     if "reality_validation" not in result and "overall_valid" not in result:
@@ -33,7 +39,11 @@ def _decision(result):
 
 def planning_status(result: dict) -> dict:
     """Report structural validity independently of any recorded host decision."""
-    return {"structurally_valid": result["final_validation"]["valid"], **_decision(result)}
+    status = {"structurally_valid": result["final_validation"]["valid"], **_decision(result)}
+    review = result.get("expert_review", {})
+    if "selected_terms" in review:
+        status["reviewed_terms"] = list(review["selected_terms"])
+    return status
 
 
 def record_planning_checks(result: dict, inputs: dict, assess=None) -> dict:
@@ -50,8 +60,9 @@ def record_planning_checks(result: dict, inputs: dict, assess=None) -> dict:
             raise ValueError("Conflicting host planning assessments")
         result = dict(result, reality_validation=assessment, overall_valid=assessment.get("actionable"))
     _decision(result)
+    contract, options = _input_spec(inputs)
     return dict(result, planning_inputs={
-        "contract": _CONTRACT, **{key: inputs[key] for key in _OPTIONS},
+        "contract": contract, **{key: inputs[key] for key in options},
         "input_id": fingerprint(inputs), "context_id": fingerprint(context),
         "assessment_id": fingerprint(result.get("reality_validation")),
     })
@@ -71,18 +82,28 @@ def _check_options(saved, result):
         raise ValueError("Invalid recorded planning depth")
     if stages and depth != (4 if "D4" in stages else 3 if "D3" in stages else 2):
         raise ValueError("Planning depth differs from the review")
+    cap = saved.get("expert_term_limit")
+    if "expert_term_limit" in saved and (not depth or type(cap) is not int or cap < 1):
+        raise ValueError("Invalid recorded planning term limit")
+    if stages and result.get("expert_review", {}).get("term_limit") != cap:
+        raise ValueError("Planning term limit differs from the review")
 
 
 def _check_inputs(result, receipt, mission, context):
     if context is not None and not isinstance(context, str):
         raise ValueError("Expected planning context text")
     if "planning_inputs" not in result:
+        if "term_limit" in result.get("expert_review", {}):
+            raise ValueError("Missing planning inputs for the reviewed term limit")
         if context is not None:
             raise ValueError("Legacy planning result has no context fingerprint")
         return False, None
     saved = result["planning_inputs"]
-    if (not isinstance(saved, dict) or saved.keys() != {*_OPTIONS, "contract", "input_id", "context_id", "assessment_id"}
-            or saved["contract"] != _CONTRACT or saved["input_id"] != receipt["input_id"]
+    if not isinstance(saved, dict):
+        raise ValueError("Planning inputs or assessment differ from the saved record")
+    contract, options = _input_spec(saved)
+    if (saved.keys() != {*options, "contract", "input_id", "context_id", "assessment_id"}
+            or saved["contract"] != contract or saved["input_id"] != receipt["input_id"]
             or saved["assessment_id"] != fingerprint(result.get("reality_validation"))
             or not all(isinstance(saved[k], str) and re.fullmatch("[0-9a-f]{64}", saved[k])
                        for k in ("input_id", "context_id"))):
@@ -96,7 +117,7 @@ def _check_inputs(result, receipt, mission, context):
         raise ValueError("Planning context mismatch")
     if mission is None:
         return False, context
-    inputs = dict(mission_record=mission, context=context, **{key: saved[key] for key in _OPTIONS})
+    inputs = dict(mission_record=mission, context=context, **{key: saved[key] for key in options})
     for key in ("source_observation", "source_observations"):
         if key in result:
             inputs["upstream"] = result[key]
