@@ -3,6 +3,10 @@
 from .expert_prompt import Technique
 
 PLANNING = (
+    Technique("planning", "Interface Contract", "연결 모듈|모듈 연결|모듈 계약|module interface",
+              "Define the inputs, outputs, authority and evidence each module owns.",
+              "Replay a successful handoff and reject a failed or incompatible upstream result.",
+              "palamedes_sdk/modules.py#run_module"),
     Technique("planning", "Decision Gate", "의사결정|승인 조건|중단 조건|go/no-go",
               "Define the decision, evidence required and outcomes for both branches.",
               "Check that failure can stop or revise the plan before commitment.",
@@ -18,7 +22,7 @@ PLANNING = (
 )
 
 QUANT = (
-    Technique("quant", "Point-in-Time Analysis", "백테스트|backtest|시점 편향",
+    Technique("quant", "Point-in-Time Analysis", "백테스트|backtest|시점 편향|미래 정보|판단 시점",
               "Separate event_time, known_at and collected_at at the decision cutoff.",
               "Exclude information unavailable at the cutoff and rerun the comparison.",
               "investment_intelligence/adapters/dataground.py#DataGroundEvidenceAdapter"),
@@ -29,7 +33,7 @@ QUANT = (
 )
 
 COLLECTION = (
-    Technique("collection", "Source Capture", "원본 수집|출처 추적|데이터 수집|수집 이력",
+    Technique("collection", "Source Capture", "수집 체계|원본 수집|출처 추적|데이터 수집|수집 이력",
               "Retain the original artifact with source ID, capture ID and collection time.",
               "Trace a curated record to the original capture and verify replay.",
               "DataGround docs/multimodal-dw-architecture.md"),

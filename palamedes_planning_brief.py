@@ -6,10 +6,11 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from palamedes_sdk.expert_domains import PLANNING
-from palamedes_sdk.expert_prompt import expert_prompt, refine_prompt
+from palamedes_sdk.expert_prompt import Technique, refine_prompt
+from palamedes_sdk.modules import Module, run_module
 from palamedes_chat import _provider_json, provider_from_config
 from palamedes_mission import validate_scale_adaptive_planning_brief
 from palamedes_observe import utc_now
@@ -133,7 +134,36 @@ def generate_planning_brief(
     planning_stage: str = "approval",
     context: str = "",
     expert_depth: Optional[int] = None,
+    techniques: tuple[Technique, ...] = PLANNING,
+    record: Optional[Callable[[dict], None]] = None,
 ) -> Dict[str, Any]:
+    """Keep the planning wire format while allowing hosts to record module outcomes."""
+    def execute(inputs, guidance):
+        return _generate_brief(provider=provider, guidance=guidance, **inputs)
+
+    def verify(inputs, result):
+        brief = result["planning_brief"]
+        if (result["final_validation"]["valid"] is not True
+                or brief["mission_contract_fingerprint"] != result["mission_contract_fingerprint"]
+                or brief.get("execution_authority_issued") is not False):
+            raise ValueError("Planning result failed mission checks")
+        return (brief["mission_contract_fingerprint"], brief["planning_brief_fingerprint"])
+
+    mission = _mission_payload(mission_record) if isinstance(mission_record, dict) else {}
+    request = "\n".join(
+        mission[key] for key in ("mission", "mission_statement", "goal", "outcome", "objective")
+        if isinstance(mission.get(key), str)
+    )
+    inputs = dict(mission_record=mission_record, plan_scale=plan_scale, planning_stage=planning_stage,
+                  context=context, expert_depth=expert_depth)
+    module = Module("planning", "1", techniques, execute, verify)
+    outcome = run_module(module, request, inputs, record=record if record is not None else lambda _: None,
+                         enabled=expert_depth != 0)
+    return outcome.output
+
+
+def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, context,
+                    expert_depth, guidance):
     if plan_scale not in PLAN_SCALES:
         raise ValueError(f"unsupported plan scale: {plan_scale}")
     if planning_stage not in PLAN_STAGES:
@@ -154,11 +184,6 @@ def generate_planning_brief(
 
     # None uses local guidance. Zero disables it. Positive depths opt into model calls.
     usage = []
-    request = "\n".join(
-        mission[key] for key in ("mission", "mission_statement", "goal", "outcome", "objective")
-        if isinstance(mission.get(key), str)
-    )
-    guidance = expert_prompt(request, "planning", PLANNING, enabled=expert_depth != 0)
     stages = {}
     if expert_depth is not None:
         def invoke(stage, inputs):
