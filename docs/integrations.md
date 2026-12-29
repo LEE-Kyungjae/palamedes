@@ -823,12 +823,48 @@ out-of-scope grant stops conversion. Results produced with this checker stay
 local and cannot be exported with `export_observation`. For other policy formats
 the host remains responsible for checking use and disclosure.
 
+### Reopening a metric series without a lookup table
+
+A host can keep the original collection and Quant receipts in its private
+`InvestmentLedger`. For each new metric point with a new evidence ID, prepare
+all three records and append them in one batch. Use the host's normal write
+permissions and conflict handling. Only the host writes to the ledger.
+
+```python
+from palamedes_sdk.quant_research import MetricSample, metric_ledger_records, metric_samples_from_ledger
+
+sample = MetricSample(point.to_dict(), quant_outcome, collection_receipt)
+records = metric_ledger_records(sample)
+ledger.append_many(records, expected_fingerprint=expected_head)
+
+# In a fresh process, open the same ledger before querying it.
+query = dict(metric="stock", subject="COPPER", baseline_at="2026-01-01T00:00:00Z",
+             current_at="2026-01-02T00:00:00Z", cutoff="2026-01-03T00:00:00Z")
+samples = metric_samples_from_ledger(ledger, use_recorded_receipts=True, **query)
+```
+
+The host sets registration times. Leave `recorded_at` unset. The extra
+`palamedes.metric.receipt` event carries the two receipts and the point
+fingerprint. The original `evidence.registered` payload may contain private
+storage metadata. Keep it on the Quant host. This path requires evidence that
+the producer approved for citation and rejects entitlement-only observations.
+Check the current permissions before each use.
+
+Every eligible point must have its own matching receipt by the cutoff.
+A missing or late receipt stops the comparison, even if an earlier revision
+is available. The latest of the three registration times determines when
+a complete point is visible. Reopening the ledger checks the original record
+chain and values. It does not read the source file again. To check the file's
+current state, run the collection checks again. See the
+[host tests](../tests/integration_metric_receipts.py) for corrections and retries.
+
 ### Comparing two observations
 
 The [Quant comparison module](../palamedes_sdk/quant_research.py) accepts the
-investment host's complete revision history for one metric and subject. In a host
-with an `InvestmentLedger`, supply a `resolve(evidence_id)` function that returns
-the original pair `(quant_outcome, collection_receipt)`. The dates below match
+investment host's complete revision history for one metric and subject. If the
+host stores the receipts separately, supply a `resolve(evidence_id)` function
+that returns the original pair `(quant_outcome, collection_receipt)`. Choose
+one source of receipts. Failed lookups never switch sources. The dates below match
 the [synthetic integration test](../tests/integration_quant_research.py).
 
 ```python
