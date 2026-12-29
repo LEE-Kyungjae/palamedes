@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from decimal import Decimal, localcontext
+from decimal import Context, Decimal, MAX_EMAX, MIN_EMIN
 from typing import Callable, Iterable, Optional
 
 from palamedes_observe import fingerprint
@@ -69,6 +69,17 @@ def metric_samples_from_ledger(
     return tuple(samples)
 
 
+def _decimal_value(record):
+    """Use the decimal spelling of a JSON number for matching, ordering and subtraction."""
+    value = record.get("value")
+    if type(value) not in (float, int):
+        raise ValueError("Metric point requires the measured numeric value")
+    number = Decimal(str(value))
+    if not number.is_finite():
+        raise ValueError("Metric point requires a finite numeric value")
+    return number
+
+
 def _checked_sample(sample, metric, subject):
     point, source = sample["point"], sample["collection_receipt"]
     if not isinstance(point, dict) or not isinstance(sample["evidence"], dict):
@@ -95,8 +106,7 @@ def _checked_sample(sample, metric, subject):
     for field in ("subject", "unit", "revision", "evidence_id"):
         if _text(point, field) != _text(evidence, field):
             raise ValueError(f"Metric point differs from evidence in {field}")
-    if (type(point.get("value")) not in (float, int) or type(evidence.get("value")) not in (float, int)
-            or point["value"] != evidence["value"]):
+    if _decimal_value(point) != _decimal_value(evidence):
         raise ValueError("Metric point requires the measured numeric value")
     times = ("event_time", "known_at", "collected_at")
     event, known, collected = (_instant(_text(point, key)) for key in times)
@@ -184,12 +194,13 @@ def _measurement(evidence):
 
 
 def _difference(first, last):
-    a, b = (Decimal(str(item["value"])) for item in (first, last))
-    with localcontext() as context:
-        # Retain the smallest fractional place even when the magnitudes differ.
-        context.prec = max(a.adjusted(), b.adjusted()) - min(a.as_tuple().exponent, b.as_tuple().exponent) + 2
-        delta = b - a
-        return format(delta.normalize(), "f") if delta else "0"
+    a, b = _decimal_value(first), _decimal_value(last)
+    # Cover both coefficients, the gap between them and a carry. A host's
+    # decimal limits must not change an offline comparison or its receipt.
+    digits = max(a.adjusted(), b.adjusted()) - min(a.as_tuple().exponent, b.as_tuple().exponent) + 2
+    context = Context(prec=digits, Emin=MIN_EMIN, Emax=MAX_EMAX, clamp=0)
+    delta = context.subtract(b, a)
+    return format(context.normalize(delta), "f") if delta else "0"
 
 
 def _compare(inputs, guidance):
@@ -208,9 +219,8 @@ def _compare(inputs, guidance):
 
 def _verify(inputs, output):
     first, last = _select(inputs)
-    direction = "unchanged"
-    if last["value"] != first["value"]:
-        direction = "increase" if last["value"] > first["value"] else "decrease"
+    a, b = _decimal_value(first), _decimal_value(last)
+    direction = "unchanged" if b == a else "increase" if b > a else "decrease"
     if (any(output[key] != inputs[key] for key in ("metric", "subject", "cutoff"))
             or any(output[key] != first[key] for key in ("unit", "currency"))
             or output["direction"] != direction

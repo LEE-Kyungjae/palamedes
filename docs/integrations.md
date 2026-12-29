@@ -793,6 +793,12 @@ as a decimal string in the source unit. `result.receipt` records the two evidenc
 IDs separately. The comparison cannot be exported as a direct observation.
 It describes the supplied history and cannot establish that the source is complete.
 
+Matching a point to its evidence, computing the difference and checking the
+direction all use the decimal spelling of each parsed number. For example,
+`1e23` matches the integer `100000000000000000000000`. Converting the float
+with `int(1e23)` changes the value and fails that check. Supply exact integers
+as integers. The comparison cannot recover digits lost when parsing the input.
+
 Supply timestamps with a time zone, such as `2026-01-03T09:00:00+09:00`.
 At that cutoff, a revision received at `2026-01-03T00:00:00Z` is eligible.
 One received at `2026-01-03T00:00:00.000000001Z` is still in the future.

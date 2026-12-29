@@ -3,6 +3,7 @@
 import json
 import unittest
 from copy import deepcopy
+from decimal import Inexact, localcontext
 from types import SimpleNamespace
 
 import test_module_contract
@@ -192,6 +193,43 @@ class QuantComparisonCases:
         self.assertEqual(result.output["difference"], "0")
         result = self.compare(self.sample(1, 0.1), self.sample(2, 0.3))
         self.assertEqual(result.output["difference"], "0.2")
+
+    def test_mixed_numeric_representations_use_the_same_decimal_order_for_direction(self):
+        large = 10 ** 23
+        for first, last, difference, direction in (
+            (1e23, large, "0", "unchanged"),
+            (1e23, large - 1, "-1", "decrease"),
+            (large - 1, 1e23, "1", "increase"),
+            (int(1e23), 1e23, str(large - int(1e23)), "increase"),
+            (0, -0.0, "0", "unchanged"),
+        ):
+            with self.subTest(first=first, last=last):
+                samples = self.sample(1, first), self.sample(2, last)
+                result = self.compare(*samples)
+                self.assertEqual((result.output["difference"], result.output["direction"]), (difference, direction))
+                verify_quant_comparison(result, samples, **self.query)
+
+    def test_point_matches_the_decimal_record_even_when_binary_equality_disagrees(self):
+        sample = self.sample(1, 1e23)
+        sample.point["value"] = int(1e23)
+        with self.assertRaisesRegex(ValueError, "measured numeric value"):
+            self.compare(sample, self.latest)
+        sample.point["value"] = 10 ** 23
+        accepted = self.compare(sample, self.latest)
+        self.assertEqual(accepted.output["difference"], str(110 - 10 ** 23))
+        self.assertIsInstance(accepted.output["baseline"]["value"], float)
+
+    def test_comparison_is_independent_of_the_hosts_decimal_limits(self):
+        samples = self.sample(1, 1e-22), self.sample(2, 1e22)
+        expected = self.compare(*samples)
+        with localcontext() as context:
+            context.prec, context.Emin, context.Emax = 3, -10, 10
+            context.traps[Inexact] = True
+            actual = self.compare(*samples)
+            verify_quant_comparison(actual, samples, **self.query)
+            self.assertEqual((context.prec, context.Emin, context.Emax), (3, -10, 10))
+        self.assertEqual(actual, expected)
+        self.assertEqual(actual.output["difference"], "9" * 22 + "." + "9" * 22)
 
     def test_unregistered_or_mislinked_points_are_not_used(self):
         point = self.base.point
