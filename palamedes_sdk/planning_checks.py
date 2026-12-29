@@ -13,6 +13,9 @@ _OPTIONS = ("plan_scale", "planning_stage", "expert_depth", "max_calls")
 
 
 def _input_spec(values):
+    if "expert_diagnostic" in values:
+        options = (*_OPTIONS, "expert_term_limit") if "expert_term_limit" in values else _OPTIONS
+        return "palamedes-planning-inputs/3", (*options, "expert_diagnostic")
     if "expert_term_limit" in values:
         return "palamedes-planning-inputs/2", (*_OPTIONS, "expert_term_limit")
     return _CONTRACT, _OPTIONS
@@ -41,6 +44,8 @@ def planning_status(result: dict) -> dict:
     """Report structural validity independently of any recorded host decision."""
     status = {"structurally_valid": result["final_validation"]["valid"], **_decision(result)}
     review = result.get("expert_review", {})
+    if review.get("diagnostic") is True:
+        status["diagnostic_reviewed"] = True
     if "selected_terms" in review:
         status["reviewed_terms"] = list(review["selected_terms"])
     return status
@@ -87,12 +92,18 @@ def _check_options(saved, result):
         raise ValueError("Invalid recorded planning term limit")
     if stages and result.get("expert_review", {}).get("term_limit") != cap:
         raise ValueError("Planning term limit differs from the review")
+    if "expert_diagnostic" in saved and (not depth or saved["expert_diagnostic"] is not True):
+        raise ValueError("Invalid recorded planning diagnostic option")
+    if stages and result.get("expert_review", {}).get("diagnostic") is not saved.get("expert_diagnostic"):
+        raise ValueError("Planning diagnostic option differs from the review")
 
 
 def _check_inputs(result, receipt, mission, context):
     if context is not None and not isinstance(context, str):
         raise ValueError("Expected planning context text")
     if "planning_inputs" not in result:
+        if "diagnostic" in result.get("expert_review", {}):
+            raise ValueError("Missing planning inputs for diagnostic review")
         if "term_limit" in result.get("expert_review", {}):
             raise ValueError("Missing planning inputs for the reviewed term limit")
         if context is not None:

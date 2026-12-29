@@ -305,6 +305,26 @@ print(report["counts"], report["mean_brier_score"])
 열람 범위는 호스트가 정합니다. 이 검사는 기록된 결과 분류와 점수의 일관성을 확인합니다.
 실제 결과를 올바르게 분류했는지, 표본이 전체를 대표하는지는 별도로 확인해야 합니다.
 
+### 반복 장애 진단하기
+
+같은 자료를 두 번 수집했다면 재전송과 정정본을 어떻게 구분할지 먼저 정합니다.
+다음 명령은 모델 호출 없이 검토 단계와 예산을 보여 줍니다.
+
+```bash
+printf '%s\n' '재시도 후 중복 수집이 발생한 원인을 분석해' |
+  python3 -m palamedes prompt-preview --module collection --request-file /dev/stdin \
+    --expert-depth 3 --expert-diagnostic
+```
+
+`planning-brief`에도 깊이 2·3·4와 함께 `--expert-diagnostic`을 지정할 수 있습니다.
+검토자는 관찰과 가설을 구분하고, 대조군과 가설을 반증할 실험을 요구합니다.
+수정 요청에서는 임시 조치와 복구를 구분하고 변경을 되돌리는 방법과 회귀 검사도 확인합니다.
+호출 수는 같은 깊이의 일반 검토와 같습니다. 일치하는 기법이 없으면 검토를 건너뜁니다.
+
+Python에서 모듈 미리보기와 검토에는 `diagnostic=True`, 기획에는 `expert_diagnostic=True`를
+넘깁니다. 재개할 때는 같은 설정을 사용하세요. `diagnostic_reviewed`는 기획 프롬프트가
+진단 검토를 통과한 경우에만 표시됩니다. 원인 확인과 복구 실험은 호스트가 수행합니다.
+
 ### 검토할 기법 수 제한하기
 
 첫 번째 미리보기 예제에 `--expert-term-limit 1`을 추가하면 후보 세 개 중 하나를
