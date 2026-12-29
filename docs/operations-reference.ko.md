@@ -64,6 +64,19 @@ make package-check
 make check
 ```
 
+`make package-check`는 기획·SDK 코드에서 직접 가져오는 Palamedes 모듈이
+`pyproject.toml`의 배포 목록에 있는지 검사합니다. 함수 안에서 가져오는 모듈도
+추적합니다. Python 3.11 이상을 쓰거나 이전 버전의 개발 환경에 `tomli`를 설치하세요.
+이미 만든 파일을 지정하면 wheel의 Python 파일 목록과 내용을 소스와 대조합니다.
+
+```bash
+make package-check WHEEL=dist/palamedes-0.6.0-py3-none-any.whl
+```
+
+팀 원장은 기본 패키지에서 `palamedes_sdk._team_cognition`으로 설치됩니다.
+독립 실행용 `palamedes-agents` 패키지는 따로 설치할 수 있습니다. 문자열로 지정하는
+동적 임포트와 호스트 연결은 설치한 환경에서 해당 명령을 실행해 확인하세요.
+
 ## 계약 문서
 
 - [안정성 등급](../STABILITY.md)
