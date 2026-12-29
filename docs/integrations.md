@@ -102,6 +102,16 @@ Python callers can pass `supporting_domains=("quant", "collection")` directly
 to `generate_planning_brief`. An explicit `techniques` tuple replaces the
 defaults. Pass an empty tuple to use no techniques.
 
+With both domains enabled, “Keep the backtest and source capture. Review the
+decision gate.” selects only `Decision Gate`. If you drop the second sentence,
+no techniques match. Even at depth 4, Planning makes just two calls for the
+draft and revision. Other modules make no prompt review calls.
+
+The selector checks for list punctuation, conjunctions and instructions within
+192 characters of each cue. For long requests, put each preservation rule in
+`constraints` and list out-of-scope items separately in `non_goals`. If the
+selected guidance changes, start a fresh review.
+
 Planning also recognizes two pairs of mission fields. A consequential choice
 with a success signal suggests a decision gate. A next probe with falsifiers
 or hypotheses suggests a validation probe. The technique's `source_fields`
