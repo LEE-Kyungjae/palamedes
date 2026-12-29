@@ -157,6 +157,38 @@ a claim in a document. A field match establishes agreement with the stored
 record. It cannot establish the truth of the source. Planning receives no file
 previews, storage paths or connection settings through the observation.
 
+### Handling retries in a capture batch
+
+Use a stable record ID within each source and an explicit `row["revision"]` for each
+release. All three key fields must be nonempty strings without surrounding spaces.
+The batch keeps `source_id`, `record_id` and `revision` separate, so a delimiter in
+one field cannot change the others. A correction needs a new revision.
+
+```python
+from palamedes_sdk.capture_batch import CaptureSubmission, capture_batch_to_quant
+
+item = CaptureSubmission(record_id, capture, bind_file_delivery(artifact, delivery), row,
+                         capture_record=original_record)
+batch = capture_batch_to_quant(
+    [item, item], cutoff=decision_time, verify_link=verify_capture_artifact_link,
+    from_capture=DataGroundEvidenceAdapter.from_capture, record=receipts.append,
+    stored_artifact=check,
+)
+assert len(batch.evidence_ids) == 2 and len(batch.by_evidence) == 1
+outcome, source = batch.by_evidence[batch.evidence_ids[0]]
+```
+
+The host supplies a finite batch. Exact retries share one verification and
+conversion. Count unique results in `by_evidence`. Use `evidence_ids` to match
+them to the original input order. Both stay with the host. For a claim approved
+for sharing, use `outcome.export_observation(parents=[source])`.
+
+Different content under the same key, including a changed use or capture,
+stops the batch before any host calls. Supply `capture_record` and `use` per item
+when required. Pass the entitlement checker for the whole batch. A failed check
+stops processing and returns no batch. The host retains receipts already recorded.
+Each new call repeats the checks, including file access and license validity.
+
 ### Checking a licensed source
 
 Before conversion, the Quant module checks the selected artifact, row index,
