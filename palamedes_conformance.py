@@ -9,9 +9,10 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Protocol, Tupl
 from urllib.parse import urlparse
 
 from palamedes_server import PalamedesHandler
+from palamedes_sdk._resources import CONTRACT_ROOT
 
 
-CONTRACTS_DIR = Path(__file__).resolve().parent / "tests" / "contracts"
+CONTRACTS_DIR = CONTRACT_ROOT / "tests" / "contracts"
 MANIFEST_PATH = CONTRACTS_DIR / "manifest.json"
 
 

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 import json
-from pathlib import Path
 from typing import Any, Dict, List
 
+from palamedes_sdk._resources import CONTRACT_ROOT
 
-HOST_ACTION_CONTRACT_PATH = Path(__file__).resolve().parent / "spec" / "host-action-contract.json"
+
+HOST_ACTION_CONTRACT_PATH = CONTRACT_ROOT / "spec" / "host-action-contract.json"
 
 
 def load_host_action_contract_file() -> Dict[str, Any]:
