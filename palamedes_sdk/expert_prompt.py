@@ -91,20 +91,23 @@ class SelectionContext:
 
 def load_techniques(stream: TextIO) -> tuple[Technique, ...]:
     """Read an expert-terminology TSV supplied by the host."""
-    reader = csv.DictReader(stream, delimiter="\t")
-    if reader.fieldnames != list(Technique.__annotations__):
-        raise ValueError("Invalid technique header")
+    reader = csv.DictReader(stream, delimiter="\t", strict=True)
     rows = []
     seen = set()
-    for row in reader:
-        if None in row:
-            raise ValueError("Extra technique columns")
-        item = Technique(**row)
-        key = (_normalized(item.domain), _normalized(item.term))
-        if key in seen:
-            raise ValueError(f"Duplicate technique: {item.term}")
-        seen.add(key)
-        rows.append(item)
+    try:
+        if reader.fieldnames != list(Technique.__annotations__):
+            raise ValueError("Invalid technique header")
+        for row in reader:
+            if None in row:
+                raise ValueError("Extra technique columns")
+            item = Technique(**row)
+            key = (_normalized(item.domain), _normalized(item.term))
+            if key in seen:
+                raise ValueError(f"Duplicate technique: {item.term}")
+            seen.add(key)
+            rows.append(item)
+    except csv.Error as exc:
+        raise ValueError("Malformed technique table") from exc
     if not rows:
         raise ValueError("Empty technique table")
     return tuple(rows)

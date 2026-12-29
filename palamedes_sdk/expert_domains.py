@@ -19,7 +19,9 @@ _PROBE = Technique(
 
 PLANNING = (
     Technique("planning", "Interface Contract",
-              "연결 모듈|모듈 연결|모듈 계약|입출력 계약|인터페이스 계약|module interface|input/output contract",
+              "연결 모듈|모듈 연결|모듈 계약|입출력 계약|인터페이스 계약|모듈 연동|모듈 간 연동|모듈 경계|"
+              "module interface|input/output contract|module integration|module boundary|module boundaries|"
+              "module handoff|module handoffs",
               "Define the inputs, outputs, authority and evidence each module owns.",
               "Replay a successful handoff and reject a failed or incompatible upstream result.",
               "palamedes_sdk/modules.py#run_module"),
@@ -60,7 +62,8 @@ QUANT = (
 
 COLLECTION = (
     Technique("collection", "Source Capture",
-              "수집 체계|원본 수집|수집 원본|출처 추적|데이터 수집|수집 이력|raw capture|raw snapshot",
+              "수집 체계|원본 수집|수집 원본|출처 추적|데이터 수집|수집 이력|수집 모듈|"
+              "raw capture|raw snapshot|collection module",
               "Retain the original artifact with source ID, capture ID and collection time.",
               "Trace a curated record to the original capture and verify replay.",
               "DataGround docs/multimodal-dw-architecture.md"),
@@ -82,10 +85,13 @@ COLLECTION = (
 )
 
 
+BUILTIN_TECHNIQUES = PLANNING + QUANT + COLLECTION
+
+
 def domain_techniques(domain, domains=(), catalog=()):
     """Combine built-ins with only the catalog domains explicitly selected by the host."""
     allowed = {domain, *domains}
-    return merge_techniques(item for item in (*PLANNING, *QUANT, *COLLECTION, *catalog) if item.domain in allowed)
+    return merge_techniques(item for item in (*BUILTIN_TECHNIQUES, *catalog) if item.domain in allowed)
 
 
 def planning_techniques(domains=(), catalog=()):
