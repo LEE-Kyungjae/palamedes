@@ -8,6 +8,7 @@ import re
 from palamedes_observe import fingerprint
 
 
+MAX_PLANNING_CONTEXT_CHARS = 50_000
 _CONTRACT = "palamedes-planning-inputs/1"
 _OPTIONS = ("plan_scale", "planning_stage", "expert_depth", "max_calls")
 

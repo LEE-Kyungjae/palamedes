@@ -293,9 +293,11 @@ python3 -m palamedes planning-brief --mission "$run/mission.json" \
 
 ### 공통 용어표와 모듈 용어표 함께 쓰기
 
-기획에는 기법 5개, Quant에는 3개, 수집에는 5개가 내장돼 있습니다.
+기획에는 기법 5개, Quant에는 4개, 수집에는 5개가 내장돼 있습니다.
 기획은 [대안 비교](https://www.nasa.gov/reference/6-8-decision-analysis/)에 쓸 기준을 정하고,
 Quant는 [시계열 교차 검증](https://otexts.com/fpp3/toolbox.html#sec-tscv)으로 학습 구간과 예측 기간을 대조하도록 안내합니다.
+수치 정밀도 오류를 진단할 때는 [십진수 연산](https://docs.python.org/3/library/decimal.html)으로
+값의 차이와 증감 방향을 검산합니다.
 수집은 [원본 무결성](https://www.dpconline.org/handbook/technical-solutions-and-tools/fixity-and-checksums)을 확인하고
 [중복 수집](https://spark.apache.org/docs/latest/streaming/apis-on-dataframes-and-datasets.html#streaming-deduplication)을
 걸러낼 때 정정본을 보존하도록 안내합니다. 실제 검사는 호스트가 실행합니다.
@@ -798,11 +800,50 @@ palamedes quant-verify --input input.json --report report.json --export-evidence
 palamedes quant-verify --input input.json --report report.json --evidence pair.json
 ```
 
-기획에는 `planning-brief --evidence pair.json`으로 원문 묶음만 전달합니다. 저장된
+`planning-brief --evidence pair.json`은 원문 묶음만 전달합니다. 저장된
 기획은 `planning-verify`에 기획 결과와 실행 기록, `--evidence pair.json`을 함께
 지정하면 원문과 인용 순서까지 대조합니다. 서로 다른 기준 시각에 같은 원문이 선택될
 수 있으므로 기준 시각을 확인하려면 Quant 입력과 비교 결과도 보관하세요. 출력에는
 항상 새 경로를 사용합니다. 같은 키를 중복해서 쓴 JSON은 읽지 않습니다.
+
+### 기획에 비교 시각과 계산값 함께 전달하기
+
+같은 두 원문을 인용해도 기준 시각이 달라지면 별도 비교로 구분해야 할 때가 있습니다.
+아래 예제는 원문 외에 지표와 대상, 단위와 통화, 두 시점과 값, 근거 ID, 기준 시각,
+차이와 방향, 비교 기록 ID와 해석의 한계까지 기획 모델에 전달해도 되는 경우에 씁니다.
+비공개 입력과 비교 보고서는 Quant 호스트에 두세요.
+
+첫 명령은 비교를 다시 실행해 원문 두 건과 순서를 확인한 뒤 계산 파일을 만듭니다.
+두 번째 명령은 그 파일을 재검증합니다. 기획 호스트에는 `pair.json`과
+`calculation.json`을 함께 전달합니다. 세 번째 명령은 `mission.json`과 두 파일을
+읽어 모델 호출 전에 입력과 검토 비용을 확인합니다.
+
+```sh
+palamedes quant-verify --input input.json --report report.json --evidence pair.json \
+  --export-context calculation.json
+palamedes quant-verify --input input.json --report report.json --evidence pair.json \
+  --context-file calculation.json
+palamedes prompt-preview --mission mission.json --evidence pair.json --context-file calculation.json \
+  --expert-domain quant --expert-depth 2 --planning-stage direction > preview.json
+```
+
+아래 첫 명령은 모델을 호출합니다. 미리보기 후에 파일이나 옵션이 바뀌면 호출 전에
+중단합니다. 기획 검증은 전달한 원문과 맥락이 그대로 쓰였는지 확인합니다.
+계산을 다시 확인하려면 Quant 호스트에서 위의 두 번째 명령을 실행하세요.
+
+```sh
+palamedes planning-brief --mission mission.json --evidence pair.json --context-file calculation.json \
+  --expert-domain quant --expert-depth 2 --planning-stage direction --expect-preview preview.json \
+  --output generation.json > receipt.json
+palamedes planning-verify --mission mission.json --generation generation.json --receipt receipt.json \
+  --evidence pair.json --context-file calculation.json
+```
+
+Python에서는 `palamedes_sdk.quant_planning.comparison_context(result, samples,
+evidence=pair, **query)`의 반환값을 기획 미리보기와 생성, 검증의 `context`로 쓰고
+`pair`를 근거로 유지합니다. 수치는 십진수 문자열입니다. 맥락이 50,000자를 넘으면
+내보내기를 중단합니다. 기획 검증에서 `inputs_checked`와 `context_checked`를
+모두 확인하세요. 계산값은 `observed`에 인용하지 않습니다.
 
 ### 여러 원문을 기획에 인용하기
 

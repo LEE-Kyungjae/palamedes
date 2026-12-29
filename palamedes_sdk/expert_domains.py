@@ -58,6 +58,14 @@ QUANT = (
               "평가 시점을 순서대로 옮기며 각 시점까지 사용할 수 있던 자료로만 학습한다",
               "구간별 학습 종료 시각과 예측 기간을 대조하고 같은 예측 기간의 오차를 비교한다",
               "https://otexts.com/fpp3/toolbox.html#sec-tscv"),
+    Technique("quant", "Decimal Arithmetic",
+              "십진수 연산|십진수 비교|수치 정밀도 오류|수치 정밀도 손실|부동소수점 반올림 오차|"
+              "정수와 실수 비교|정수 실수 비교|decimal comparison|decimal precision loss|decimal precision error|"
+              "numeric precision loss|floating-point rounding error|floating-point rounding errors",
+              "입력값의 십진 표기를 기준으로 원자료와의 일치 여부, 차이와 증감 방향을 판정한다",
+              "자릿수 차이가 큰 두 수와 값이 1만큼 다른 큰 정수 쌍으로 검산한다. "
+              "입력 전에 반올림으로 잃은 자릿수는 복원할 수 없다",
+              "https://docs.python.org/3/library/decimal.html"),
 )
 
 COLLECTION = (

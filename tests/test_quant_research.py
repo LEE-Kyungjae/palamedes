@@ -10,6 +10,7 @@ import test_module_contract
 from palamedes_observe import fingerprint
 from palamedes_sdk.evidence_modules import capture_to_quant
 from palamedes_sdk.modules import ObservationSet, Outcome
+from palamedes_sdk.quant_planning import comparison_context
 from palamedes_sdk.quant_research import (
     MetricSample, compare_quant_observations, comparison_observations, metric_samples_from_ledger,
     verify_quant_comparison,
@@ -21,6 +22,41 @@ def day(n):
 
 
 class QuantComparisonCases:
+    def test_comparison_context_keeps_the_cutoff_and_calculation_out_of_observations(self):
+        samples = [self.base, self.latest, self.late]
+        report = self.compare(*samples)
+        pair = comparison_observations(report, samples, **self.query)
+        text = comparison_context(report, iter(samples), evidence=pair, **self.query)
+        data = json.loads(text)
+        self.assertEqual(data["contract"], "palamedes-quant-context/1")
+        self.assertEqual(data["comparison_receipt_id"], report.receipt_id)
+        self.assertEqual(data["calculation"], {"method": "current - baseline", "difference": "5",
+                                                "direction": "increase"})
+        self.assertEqual(data["cutoff"], self.query["cutoff"])
+        self.assertEqual(data["limitations"], report.output["limitations"])
+        self.assertFalse(data["execution_authority_issued"])
+        for key, sample in (("baseline", self.base), ("current", self.latest)):
+            value = sample.evidence.output
+            self.assertEqual(data[key], {"event_time": value["event_time"], "evidence_id": value["evidence_id"],
+                                         "value": str(value["value"])})
+        self.assertEqual(set(data), {"contract", "comparison_receipt_id", "baseline", "current",
+                                     "calculation", "metric", "subject", "unit", "currency", "cutoff",
+                                     "limitations", "execution_authority_issued"})
+        self.assertNotIn("private-path", text)
+        self.assertNotIn(self.late.point["evidence_id"], text)
+        self.assertNotIn("difference", json.dumps(pair.to_dict()))
+        self.assertEqual(comparison_context(report, reversed(samples), evidence=pair, **self.query), text)
+        with self.assertRaises(ValueError):
+            comparison_context(report, samples, evidence=ObservationSet(pair.observations[::-1]), **self.query)
+        with self.assertRaises(ValueError):
+            comparison_context(report, samples, evidence=None, **self.query)
+        updated = dict(self.query, cutoff=day(4))
+        with self.assertRaises(ValueError):
+            comparison_context(self.compare(*samples, **updated), samples, evidence=pair, **updated)
+        report.output["difference"] = "4"
+        with self.assertRaises(ValueError):
+            comparison_context(report, samples, evidence=pair, **self.query)
+
     def test_late_ledger_registration_cannot_change_a_prior_claim_or_receipt(self):
         at = "2026-01-03T00:00:00.000000001Z"
         sample = self.sample(1, 125, known=2, collected=2, revision="corrected")
