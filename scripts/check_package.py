@@ -79,17 +79,34 @@ def module_errors(root: Path, files: dict[str, Path]) -> list[str]:
     return sorted(errors)
 
 
+def contract_files(root: Path) -> dict[str, Path]:
+    root = root.resolve()
+    inventory = (root / "scripts/core_contracts.txt").read_text(encoding="utf-8").splitlines()
+    if not inventory or len(set(inventory)) != len(inventory):
+        raise ValueError("Expected distinct entries in the core contract inventory")
+    files = {}
+    for name in inventory:
+        source = root / name
+        if (not name or Path(name).is_absolute() or ".." in Path(name).parts or Path(name).as_posix() != name
+                or not source.is_file() or source.resolve() != source):
+            raise ValueError(f"Invalid core contract path: {name}")
+        files[f"palamedes_sdk/_contracts/{name}"] = source
+    return files
+
+
 def wheel_errors(wheel: Path, files: dict[str, Path]) -> list[str]:
     errors = []
     with ZipFile(wheel) as archive:
-        sources = [name for name in archive.namelist() if name.endswith(".py")]
+        sources = [name for name in archive.namelist() if not name.endswith("/") and
+                   (name.endswith(".py") or not name.partition("/")[0].endswith(".dist-info"))]
         names = set(sources)
         if len(names) != len(sources):
-            errors.append("Duplicate Python files in wheel")
+            errors.append("Duplicate files in wheel")
         for name in sorted(files.keys() - names):
             errors.append(f"Missing from wheel: {name}")
         for name in sorted(names - files.keys()):
-            errors.append(f"Unexpected Python file in wheel: {name}")
+            kind = "Python file" if name.endswith(".py") else "data file"
+            errors.append(f"Unexpected {kind} in wheel: {name}")
         for name in sorted(files.keys() & names):
             if archive.read(name) != files[name].read_bytes():
                 errors.append(f"Wheel differs from source: {name}")
@@ -98,18 +115,20 @@ def wheel_errors(wheel: Path, files: dict[str, Path]) -> list[str]:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wheel", type=Path, help="Compare a built wheel with the current Python sources.")
+    parser.add_argument("--wheel", type=Path, help="Compare installed Python and contract files with the source tree.")
     args = parser.parse_args()
     try:
         files = project_files(ROOT)
         errors = module_errors(ROOT, files)
+        contracts = contract_files(ROOT)
         if args.wheel and not errors:
-            errors.extend(wheel_errors(args.wheel, files))
+            errors.extend(wheel_errors(args.wheel, {**files, **contracts}))
     except (OSError, SyntaxError, ImportError, BadZipFile, ValueError) as exc:
         raise SystemExit(str(exc)) from exc
     if errors:
         raise SystemExit("\n".join(errors))
     print(f"Checked first-party imports for {len(files)} Python files")
+    print(f"Checked {len(contracts)} core contract files")
     if args.wheel:
         print(f"Wheel matches source: {args.wheel.name}")
 

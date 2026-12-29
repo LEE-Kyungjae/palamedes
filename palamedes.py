@@ -12,6 +12,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from palamedes_sdk._resources import CONTRACT_ROOT, IN_CHECKOUT
+
 # PlanConflictError is re-exported: palamedes_server and the conformance tests
 # import it from this module, not from palamedes_store.
 from palamedes_store import FilePlanStore, PlanConflictError  # noqa: F401
@@ -30,8 +32,8 @@ REVISION_RETENTION_LIMIT = 100
 STATE_LOCK = None
 IMPLEMENTATION_VERSION = "0.6.0"
 CONTRACT_VERSION = "0.5.0"
-SPEC_DIR = CODE_ROOT / "spec"
-CONTRACTS_TEST_DIR = CODE_ROOT / "tests" / "contracts"
+SPEC_DIR = CONTRACT_ROOT / "spec"
+CONTRACTS_TEST_DIR = CONTRACT_ROOT / "tests" / "contracts"
 CONTRACTS_MANIFEST_PATH = CONTRACTS_TEST_DIR / "manifest.json"
 
 
@@ -723,7 +725,7 @@ def build_plan_schema() -> Dict:
 
 
 def schema_path() -> Path:
-    return CODE_ROOT / "schemas" / "plan.schema.json"
+    return CONTRACT_ROOT / "schemas" / "plan.schema.json"
 
 
 def load_plan_schema() -> Dict:
@@ -1072,8 +1074,8 @@ def contracts_catalog() -> Dict[str, Any]:
         "contract_version": CONTRACT_VERSION,
         "implementation_version": IMPLEMENTATION_VERSION,
         "spec_entrypoint": str(SPEC_DIR / "README.md"),
-        "stability_policy_path": str(ROOT / "STABILITY.md"),
-        "versioning_policy_path": str(ROOT / "CONTRACT_VERSIONING.md"),
+        "stability_policy_path": str(CONTRACT_ROOT / "STABILITY.md"),
+        "versioning_policy_path": str(CONTRACT_ROOT / "CONTRACT_VERSIONING.md"),
         "summary": {
             "contract_count": len(stable_contracts) + len(experimental_contracts),
             "stable_contract_count": len(stable_contracts),
@@ -2993,6 +2995,8 @@ def cmd_schema(args: argparse.Namespace) -> None:
             raise SystemExit("schema drift detected")
         return
     if args.write:
+        if not IN_CHECKOUT:
+            raise ValueError("Use schema --write in the source checkout. Run schema to print the installed schema.")
         schema_path().write_text(json.dumps(runtime_schema, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         print(f"Wrote schema to {schema_path()}")
         return

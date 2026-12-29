@@ -71,12 +71,20 @@ make check
 
 `make package-check` checks the core's first-party imports against the package
 manifest in `pyproject.toml`. It follows imports inside functions too. Use
-Python 3.11+ or install `tomli` in older development environments. Pass a built
-wheel to check its Python files and their contents against the source tree.
+Python 3.11+ or install `tomli` in older development environments.
+`scripts/core_contracts.txt` lists the schema, specifications, policies and
+conformance cases that ship with the core. Pass a wheel to compare its Python
+and contract files with the source tree. Missing, duplicate, changed or
+unexpected payload files fail the check.
 
 ```bash
 make package-check WHEEL=dist/palamedes-0.6.0-py3-none-any.whl
 ```
+
+After installation, run `palamedes schema --check` and
+`palamedes conformance --in-process` outside the checkout. Both commands read
+the bundled contracts. Use `palamedes schema` to print JSON. Run `schema --write`
+from the source checkout to update the original file.
 
 The core ships the team ledger as `palamedes_sdk._team_cognition`. The
 `palamedes-agents` distribution can be installed separately. Exercise dynamic

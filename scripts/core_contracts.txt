@@ -1,0 +1,15 @@
+CONTRACT_VERSIONING.md
+STABILITY.md
+schemas/plan.schema.json
+spec/README.md
+spec/conflict-and-restore.md
+spec/conformance.md
+spec/host-action-contract.json
+spec/http-api.md
+spec/plan-state.md
+tests/contracts/manifest.json
+tests/contracts/etag-fingerprint.json
+tests/contracts/idempotent-evidence-dedupe.json
+tests/contracts/plan-envelope.json
+tests/contracts/restore-roundtrip.json
+tests/contracts/stale-write-conflict.json
