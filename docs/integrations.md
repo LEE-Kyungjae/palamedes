@@ -111,6 +111,52 @@ uses evidence or context to add techniques. Non-goals and explicit restrictions
 can suppress a match. Pass `--mission` to `planning-verify` to recheck these
 field associations. A match can trigger extra calls at depths 2 through 4.
 
+### Resuming a planning review
+
+Pass `--review-checkpoints <new-directory>` and `--expert-depth` 2, 3 or 4 to
+`planning-brief`. The request must match a technique. If a depth 2 run stopped
+after its first evaluation, pass `--resume-review <directory>/04-D6.json` with
+the same inputs and model. To save later stages, choose a new directory.
+
+Each private checkpoint contains validated responses and usage through that
+stage. Responses may quote the mission. Start over if the mission, context,
+sources, planning stage, scale, model, selected guidance or review instructions
+change. Drafting and revision always run again. `call_count` includes the reused
+calls. Check `review_resume.reused_calls` and `review_resume.new_calls` for the
+breakdown. Check provider records for billed attempts that produced no response
+or a malformed response.
+
+### Reviewing a request for another module
+
+Supply a request the host can share. The host's `invoke(stage, payload)` must
+use a fresh context for each stage and return a JSON object. The collection
+host supplies `verify_link`, `capture` and `artifact`.
+
+```python
+from palamedes_sdk.evidence_modules import collection_module
+from palamedes_sdk.expert_review import prepare_module_prompt, verify_module_prompt
+from palamedes_sdk.modules import run_module
+
+module = collection_module(verify_link)
+request = "Check the Source Capture."
+saved, receipts = [], []
+packet = prepare_module_prompt(module, request, invoke, depth=2, max_calls=6, checkpoint=saved.append)
+outcome = run_module(module, request, {"capture": capture, "artifact": artifact},
+                     record=receipts.append, prepared_prompt=packet)
+if packet is not None:
+    verify_module_prompt(module, request, packet, outcome=outcome)
+```
+
+Depth 0 or no matching technique returns `None` without provider calls. To
+disable local guidance too, pass `enabled=False` to `run_module`. Review calls
+receive only the request, guidance and required earlier responses. Collection
+and Quant still apply their own checks. A host that retains checkpoints can pass
+`resume=saved[-1]` to the same review. `review_call_budget(guidance, depth=2)`
+reports the minimum calls and the total with one repair in `minimum` and
+`with_repair`.
+
+### Checking review records
+
 Planning module version 2 stores the model's stage responses in `expert_stages`
 and their input and output fingerprints in `expert_review.calls`. The common
 request fingerprint is in `expert_review.request_id`. Pass `--mission` to check

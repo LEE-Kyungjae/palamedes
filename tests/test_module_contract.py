@@ -160,6 +160,33 @@ class CaptureTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "upstream"):
                 run_module(quant_module(self.from_capture), "backtest", inputs, record=self.records.append)
 
+    def test_reviewed_module_requests_preserve_source_values_and_exclude_data(self):
+        from palamedes_sdk.evidence_modules import collection_module
+        from palamedes_sdk.expert_review import prepare_module_prompt, verify_module_prompt
+        from test_expert_review import StageProvider
+
+        expected = self.convert()
+        provider = StageProvider()
+        previous = None
+        for module, text, inputs, term in (
+            (collection_module(self.verify_link), "원본 수집 체계를 검토해",
+             {"capture": self.capture, "artifact": self.artifact}, "Source Capture"),
+            (quant_module(self.from_capture), "백테스트의 판단 시점을 검토해",
+             {"row": self.row, "cutoff": self.cutoff}, "Point-in-Time Analysis"),
+        ):
+            prompt = prepare_module_prompt(module, text, provider, depth=2, max_calls=4)
+            outcome = run_module(module, text, inputs, record=self.records.append, parent=previous,
+                                 prepared_prompt=prompt)
+            self.assertEqual(outcome.receipt["terms"], [term])
+            verify_module_prompt(module, text, prompt, outcome=outcome)
+            previous = outcome
+        exported = previous.export_observation(parents=self.records[-2:-1])
+        self.assertEqual(exported["observation"], expected.checked_observation("quant"))
+        self.assertEqual(previous.checked_output("quant"), expected.checked_output("quant"))
+        self.assertEqual(len(provider.calls), 8)
+        for field in (self.artifact["storage_uri"], self.row["claim"], self.row["symbol"], self.cutoff):
+            self.assertNotIn(field, str(provider.inputs))
+
     def test_adapter_cannot_drop_lineage(self):
         original = self.from_capture
 

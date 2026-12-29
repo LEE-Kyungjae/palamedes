@@ -174,7 +174,7 @@ def expert_prompt(request: str, domain: str, techniques: Iterable[Technique], *,
 
 
 def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], dict],
-                  *, depth: int) -> dict:
+                  *, depth: int, on_validated: Optional[Callable[[str], None]] = None) -> dict:
     """Run independent host calls. Never execute or replace the original request."""
     if type(depth) is not int or depth not in (0, 2, 3, 4):
         raise ValueError("Expected depth 0, 2, 3 or 4")
@@ -188,6 +188,10 @@ def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], di
     }
     techniques = guidance["techniques"]
     terms = [item["term"] for item in techniques]
+
+    def validated(stage):
+        if on_validated is not None:
+            on_validated(stage)
 
     def call(stage, instruction, **inputs):
         # The original request is common to every call. Store its digest once, separately.
@@ -206,6 +210,7 @@ def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], di
         value = call(stage, instruction + " Return JSON with a text field.", **inputs).get("text")
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"Invalid {stage} text")
+        validated(stage)
         return value
 
     criteria = write("D1", "Identify selection criteria from the task and its constraints.")
@@ -213,6 +218,7 @@ def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], di
                     criteria=criteria)
     if set(meanings) != set(terms) or not all(isinstance(v, str) and v.strip() for v in meanings.values()):
         raise ValueError("Invalid D2 technique mapping")
+    validated("D2")
     rules = {}
     if depth >= 3:
         rules["rules"] = write("D3", "Group actions and checks by target.", meanings=meanings)
@@ -230,6 +236,7 @@ def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], di
         if (not isinstance(issues, list) or verdict.get("pass") is not (not issues)
                 or not all(isinstance(i, str) and i.strip() for i in issues)):
             raise ValueError(f"Invalid {review} verdict")
+        validated(review)
         candidate = "D5" if review == "D6" else "D7"
         review_record["candidates"][candidate] = {"missing_terms": missing, "review": review}
         if not issues and not missing:
