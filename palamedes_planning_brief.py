@@ -12,13 +12,13 @@ from typing import Any, Callable, Dict, Optional, Union
 
 from palamedes_sdk.expert_domains import PLANNING, planning_techniques
 from palamedes_sdk.expert_prompt import Technique, load_techniques, refine_prompt, verify_refinement
+from palamedes_sdk.modules import (
+    JOIN_CONTRACT, Module, Observation, ObservationSet, Outcome, run_module, verify_parent_observations,
+)
 from palamedes_chat import _provider_json, provider_from_config
 from palamedes_evidence_bundle import LANE_CAPS, MAX_TEXT_CHARS, MAX_TOTAL_BYTES
 from palamedes_mission import validate_scale_adaptive_planning_brief
 from palamedes_observe import utc_now
-from palamedes_sdk.modules import (
-    JOIN_CONTRACT, Module, Observation, ObservationSet, Outcome, run_module, verify_parent_observations,
-)
 
 
 PLAN_SCALES = ("auto", "decision", "feature", "content", "service", "platform")
@@ -76,6 +76,29 @@ def _anchor_brief(
     return anchored
 
 
+def _source_payload(observation):
+    if observation is None:
+        return {}
+    if isinstance(observation, list):
+        return {"source_observations": observation}
+    return {"source_observation": observation}
+
+
+def _source_items(observation):
+    if observation is None:
+        return []
+    return observation if isinstance(observation, list) else [observation]
+
+
+def _check_source_budget(items):
+    if len(items) > LANE_CAPS["knowledge"]:
+        raise ValueError("Too many source observations for the knowledge ledger")
+    if any(len(value) > MAX_TEXT_CHARS for item in items for value in item.values()):
+        raise ValueError("Source observation exceeds the evidence text limit")
+    if len(json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > MAX_TOTAL_BYTES:
+        raise ValueError("Source observations exceed the evidence byte limit")
+
+
 def _system_prompt() -> str:
     return """You are the Palamedes post-mission planning architect.
 Transform an already selected mission into a decision-ready planning brief, not merely advice.
@@ -123,29 +146,6 @@ resource_envelope has people, timebox, budget, critical_assets.
 Use concrete project elements only when supported by supplied evidence. Do not convert missing
 access, people, cost, dates, or assets into facts. Mark them unresolved and define a probe.
 Planning detail must clarify consequential choices without pretending implementation already began."""
-
-
-def _source_payload(observation):
-    if observation is None:
-        return {}
-    if isinstance(observation, list):
-        return {"source_observations": observation}
-    return {"source_observation": observation}
-
-
-def _source_items(observation):
-    if observation is None:
-        return []
-    return observation if isinstance(observation, list) else [observation]
-
-
-def _check_source_budget(items):
-    if len(items) > LANE_CAPS["knowledge"]:
-        raise ValueError("Too many source observations for the knowledge ledger")
-    if any(len(value) > MAX_TEXT_CHARS for item in items for value in item.values()):
-        raise ValueError("Source observation exceeds the evidence text limit")
-    if len(json.dumps(items, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > MAX_TOTAL_BYTES:
-        raise ValueError("Source observations exceed the evidence byte limit")
 
 
 def _prompt_payload(
