@@ -267,6 +267,72 @@ class QuantComparisonCases:
         self.assertEqual(actual, expected)
         self.assertEqual(actual.output["difference"], "9" * 22 + "." + "9" * 22)
 
+    def test_invalid_queries_do_not_open_a_ledger_or_consume_a_series(self):
+        ledger = SimpleNamespace(events=self.fail, verify=self.fail)
+
+        def observations():
+            self.fail("Unexpected sample read")
+            yield self.base
+
+        for invalid in ({"baseline_at": day(2)}, {"current_at": day(4)}, {"cutoff": day(1)},
+                        {"baseline_at": "yesterday"}, {"subject": " "}, {"metric": None}):
+            query = dict(self.query, **invalid)
+            with self.subTest(change=invalid):
+                with self.assertRaises(ValueError):
+                    metric_samples_from_ledger(ledger, self.fail, **query)
+                with self.assertRaises(ValueError):
+                    compare_quant_observations(observations(), **query, record=self.records.append)
+                self.assertEqual(self.records[-1]["status"], "rejected")
+
+    @staticmethod
+    def _ledger_rows(*samples):
+        events = []
+        for sample in samples:
+            point = deepcopy(sample.point)
+            events.extend([
+                SimpleNamespace(event_type="evidence.registered", record_id=point["evidence_id"],
+                                payload=deepcopy(sample.evidence.output), recorded_at=day(3)),
+                SimpleNamespace(event_type="metric.observed", record_id=point["point_id"],
+                                payload=point, recorded_at=day(3), event_hash="head"),
+            ])
+        return SimpleNamespace(events=lambda: events, verify=lambda: dict(
+            valid=True, events=len(events), fingerprint="head"))
+
+    def test_all_eligible_ledger_links_are_checked_before_first_resolution(self):
+        later = "2026-01-03T00:00:00.000000001Z"
+        for field, value in (("event_time", day(5)), ("known_at", later), ("collected_at", later),
+                             ("unit", "kg"), ("revision", "new"), ("evidence_id", "missing"),
+                             ("value", 111), ("value", False)):
+            for index in (-1, -2):
+                ledger = self._ledger_rows(self.base, self.latest)
+                ledger.events()[index].payload[field] = value
+                with self.subTest(field=field, index=index), self.assertRaises(ValueError):
+                    metric_samples_from_ledger(ledger, self.fail, **self.query)
+        ledger = self._ledger_rows(self.base, self.latest)
+        for item in ledger.events()[-2:]:
+            item.payload["known_at"] = day(1)
+        with self.assertRaisesRegex(ValueError, "times"):
+            metric_samples_from_ledger(ledger, self.fail, **self.query)
+
+    def test_resolution_uses_frozen_points_and_independent_results(self):
+        ledger = self._ledger_rows(self.late, self.base, self.latest, self.sample(6, 200))
+        ledger.events()[5].payload["known_at"] = "2026-01-02T09:00:00.000000000+09:00"
+        refs = {s.point["evidence_id"]: deepcopy((s.evidence, s.collection_receipt)) for s in (self.base, self.latest)}
+        seen = []
+
+        def resolve(key):
+            # A host may recycle mutable buffers between reads.
+            ledger.events()[5].payload["value"] = 999
+            if seen:
+                refs[seen[-1]][0].output["value"] = 999
+            seen.append(key)
+            return refs[key]
+
+        rows = metric_samples_from_ledger(ledger, resolve, **self.query)
+        self.assertEqual(seen, list(refs))
+        self.assertEqual(self.compare(*rows).output["difference"], "5")
+        self.assertEqual([r.recorded_at for r in rows], [day(3)] * 2)
+
     def test_unregistered_or_mislinked_points_are_not_used(self):
         point = self.base.point
         observed = SimpleNamespace(event_type="metric.observed", record_id=point["point_id"],

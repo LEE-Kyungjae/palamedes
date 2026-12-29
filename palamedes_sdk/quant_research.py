@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict, dataclass
 from decimal import Context, Decimal, MAX_EMAX, MIN_EMIN
 from typing import Callable, Iterable, Optional
@@ -41,32 +42,56 @@ def metric_samples_from_ledger(
     The host resolves each evidence ID to its Quant outcome and collection receipt.
     Ledger event payloads alone do not establish a Palamedes module handoff.
     """
-    dates, limit = {_instant(baseline_at), _instant(current_at)}, _instant(cutoff)
+    query = dict(metric=metric, subject=subject, baseline_at=baseline_at, current_at=current_at, cutoff=cutoff)
+    baseline, current, limit = _window(query)
+    dates = {baseline, current}
+    metric, subject = _text(query, "metric"), _text(query, "subject")
     events = verified_events(ledger)
     registered = {event.record_id: event for event in events if event.event_type == "evidence.registered"}
-    samples = []
+    pending = []
     for event in events:
         if event.event_type != "metric.observed" or _instant(event.recorded_at) > limit:
             continue
         point = event.payload
+        if not isinstance(point, dict):
+            raise ValueError("Expected a registered metric point")
         if point.get("metric") != metric or point.get("subject") != subject:
             continue
-        if (_instant(_text(point, "event_time")) not in dates
-                or _instant(_text(point, "known_at")) > limit
-                or _instant(_text(point, "collected_at")) > limit):
-            continue
-        evidence_id = _text(point, "evidence_id")
-        registration = registered.get(evidence_id)
-        if registration is None or _text(point, "point_id") != event.record_id:
+        in_window = _in_window(point, dates, limit)
+        key = point.get("evidence_id")
+        registration = registered.get(key.strip()) if isinstance(key, str) else None
+        if registration is None:
+            if not in_window:
+                continue
+            raise ValueError("Unlinked metric event")
+        if in_window and _text(point, "point_id") != event.record_id:
             raise ValueError("Unlinked metric event")
         recorded_at = max(event.recorded_at, registration.recorded_at, key=_instant)
         if _instant(recorded_at) > limit:
             continue
-        outcome, source = resolve(evidence_id)
-        if fingerprint(registration.payload) != fingerprint(_capture_evidence(outcome, source)):
+        evidence = registration.payload
+        if not isinstance(evidence, dict):
+            raise ValueError("Expected registered Quant evidence")
+        # A conflicting point date must not hide a revision visible in the registered evidence.
+        if not in_window and not _in_window(evidence, dates, limit):
+            continue
+        _match_measurement(point, evidence)
+        pending.append((deepcopy(point), registration.record_id, recorded_at, fingerprint(evidence)))
+
+    # The resolver may read private captures. Validate all eligible ledger links before its first call.
+    samples = []
+    for point, evidence_id, recorded_at, expected in pending:
+        outcome, source = deepcopy(resolve(evidence_id))
+        if expected != fingerprint(_capture_evidence(outcome, source)):
             raise ValueError("Registered evidence differs from the Quant outcome")
-        samples.append(MetricSample(dict(point), outcome, source, recorded_at))
+        samples.append(MetricSample(point, outcome, source, recorded_at))
     return tuple(samples)
+
+
+def _in_window(record, dates, limit):
+    return (_instant(_text(record, "event_time")) in dates
+            and _instant(_text(record, "known_at")) <= limit
+            and _instant(_text(record, "collected_at")) <= limit)
 
 
 def _decimal_value(record):
@@ -103,6 +128,10 @@ def _checked_sample(sample, metric, subject):
 
     if point.get("metric") != metric or point.get("subject") != subject:
         raise ValueError("Metric or subject does not match the requested series")
+    return _match_measurement(point, evidence)
+
+
+def _match_measurement(point, evidence):
     for field in ("subject", "unit", "revision", "evidence_id"):
         if _text(point, field) != _text(evidence, field):
             raise ValueError(f"Metric point differs from evidence in {field}")
@@ -117,13 +146,18 @@ def _checked_sample(sample, metric, subject):
 
 
 def _window(inputs):
-    return tuple(_instant(_text(inputs, key)) for key in ("baseline_at", "current_at", "cutoff"))
+    baseline, current, cutoff = (_instant(_text(inputs, key)) for key in ("baseline_at", "current_at", "cutoff"))
+    if not baseline < current <= cutoff:
+        raise ValueError("Expected baseline_at < current_at <= cutoff")
+    return baseline, current, cutoff
 
 
 def _candidates(samples, inputs):
     """Keep unrelated dates and later arrivals out of the historical receipt."""
     try:
         baseline, current, cutoff = _window(inputs)
+        _text(inputs, "metric")
+        _text(inputs, "subject")
     except ValueError:
         # The module will record the invalid query without consuming the series.
         return
@@ -154,8 +188,6 @@ def _select(inputs):
 
 def _selected_samples(inputs):
     baseline, current, cutoff = _window(inputs)
-    if not baseline < current <= cutoff:
-        raise ValueError("Expected baseline_at < current_at <= cutoff")
     metric, subject = _text(inputs, "metric"), _text(inputs, "subject")
     candidates = {baseline: {}, current: {}}
     point_ids = set()

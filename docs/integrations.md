@@ -845,8 +845,15 @@ result = compare_quant_observations(samples, record=receipts.append, **query)
 verify_quant_comparison(result, samples, **query)
 ```
 
-The ledger reader checks the snapshot and both registration times. For a host
-without a ledger, pass a sequence of `MetricSample(point.to_dict(), quant_outcome,
+The reader checks the series and date range before opening the ledger. It checks
+both registration times and compares each eligible point with its registered
+evidence before the first `resolve` call. A mismatch in the event, publication or
+collection time, measured value, unit, revision, subject or evidence ID stops
+the read. A point with a changed date cannot hide a conflicting record that was
+visible at the cutoff. The reader then checks each resolved outcome against the
+registration and its collection receipt.
+
+For a host without a ledger, pass a sequence of `MetricSample(point.to_dict(), quant_outcome,
 collection_receipt)` directly. Supply every revision for both dates. A latest-only
 query can hide the earlier value that was actually available.
 
