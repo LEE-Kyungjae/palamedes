@@ -17,7 +17,7 @@ from palamedes_sdk.expert_domains import (
 from palamedes_sdk.expert_prompt import PromptProfile, applied_guidance, review_shortlist_required
 from palamedes_sdk.expert_prompt import Technique, load_techniques, refine_prompt, verify_refinement
 from palamedes_sdk.modules import (
-    JOIN_CONTRACT, Module, Observation, ObservationSet, Outcome, run_module, verify_parent_observations,
+    JOIN_CONTRACT, Module, Observation, ObservationSet, Outcome, SourcePolicy, run_module, verify_parent_observations,
 )
 from palamedes_sdk.local_files import read_json_object, write_new_json
 from palamedes_chat import _provider_json, provider_from_config
@@ -267,6 +267,7 @@ def generate_planning_brief(
     max_calls: Optional[int] = None,
     record: Optional[Callable[[dict], None]] = None,
     evidence: Optional[Union[Outcome, Observation, ObservationSet]] = None,
+    source_policy: Optional[SourcePolicy] = None,
 ) -> Dict[str, Any]:
     """Keep the planning wire format while allowing hosts to record module outcomes."""
     def execute(inputs, guidance):
@@ -301,7 +302,7 @@ def generate_planning_brief(
     techniques, supporting_domains = _planning_options(expert_depth, supporting_domains, techniques)
     module = Module("planning", "2", techniques, execute, verify, supporting_domains=supporting_domains,
                     consumes_observation=evidence is not None and not isinstance(evidence, ObservationSet),
-                    consumes_observation_set=isinstance(evidence, ObservationSet))
+                    consumes_observation_set=isinstance(evidence, ObservationSet), source_policy=source_policy)
     outcome = run_module(module, request, inputs, record=record if record is not None else lambda _: None,
                          enabled=expert_depth != 0, parent=evidence, selection=planning_selection(mission))
     return outcome.output
@@ -495,7 +496,7 @@ def _verify_guidance(generation, receipt, mission_record):
 
 
 def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), mission_record=None,
-                               context=None, assess=None):
+                               context=None, assess=None, source_policy: Optional[SourcePolicy] = None):
     """Recheck a saved local result and its receipt chain without contacting a provider."""
     if not isinstance(parents, (list, tuple)):
         raise ValueError("Expected a list of parent receipts")
@@ -512,7 +513,7 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
         if "source_observations" in sources:
             raise ValueError("Unexpected source_observations on a single-parent receipt")
         items = list(sources.values())
-    verify_parent_observations(chain, receipt_id, items)
+    verify_parent_observations(chain, receipt_id, items, source_policy=source_policy)
     _check_source_budget(items)
     generation = Outcome(receipt, generation, receipt_id).checked_output("planning")
     version = "palamedes-planning-generation/2" if joined else "palamedes-planning-generation/1"
@@ -549,6 +550,7 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
     _verify_guidance(generation, receipt, mission_record)
     return {
         "valid": True, "receipt_id": receipt_id, "mission_checked": mission_record is not None,
+        **({"source_policy_checked": True} if source_policy is not None else {}),
         **verify_planning_checks(generation, receipt, mission_record, context, assess),
         "domains": [entry["domain"] for entry in chain],
         **({"review_resume": generation["review_resume"]} if "review_resume" in generation else {}),
@@ -637,6 +639,11 @@ def cmd_prompt_preview(args: Any) -> None:
     print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
 
 
+def _source_policy(args) -> Optional[SourcePolicy]:
+    pairs = getattr(args, "evidence_from", None)
+    return None if pairs is None else SourcePolicy(tuple(tuple(pair) for pair in pairs))
+
+
 def cmd_planning_verify(args: Any) -> None:
     summary = _read_object(args.receipt)
     context = None
@@ -648,6 +655,7 @@ def cmd_planning_verify(args: Any) -> None:
     report = verify_planning_generation(
         _read_object(args.generation), summary.get("receipt"), summary.get("receipt_id"),
         parents=summary.get("parents", ()), mission_record=_read_object(args.mission) if args.mission else None,
+        source_policy=_source_policy(args),
         context=context,
     )
     if getattr(args, "evidence", None):
@@ -695,6 +703,11 @@ def cmd_planning_brief(args: Any) -> None:
     evidence, parents = None, []
     if getattr(args, "evidence", None):
         evidence, parents = _read_evidence(args.evidence)
+    policy = _source_policy(args)
+    if policy is not None:
+        # Reject incompatible files before constructing the configured provider.
+        direct = evidence.observations if isinstance(evidence, ObservationSet) else (evidence,)
+        policy.require(tuple(item.receipt for item in direct if item is not None))
     context = ""
     if args.context_file:
         context = Path(args.context_file).expanduser().resolve().read_text(encoding="utf-8")
@@ -721,6 +734,7 @@ def cmd_planning_brief(args: Any) -> None:
         resume_review=resume,
         record=receipts.append,
         evidence=evidence,
+        source_policy=policy,
     )
     write_generation(output, result)
     print(json.dumps({
@@ -728,6 +742,7 @@ def cmd_planning_brief(args: Any) -> None:
         "output": str(output),
         "receipt": receipts[0],
         "receipt_id": _fingerprint(receipts[0]),
+        **({"source_policy_checked": True} if policy is not None else {}),
         **({"parents": parents} if parents else {}),
         "planning_brief_id": result["planning_brief"]["planning_brief_id"],
         "plan_scale": result["planning_brief"]["plan_scale"],

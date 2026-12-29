@@ -121,6 +121,30 @@ uses evidence or context to add techniques. Non-goals and explicit restrictions
 can suppress a match. Pass `--mission` to `planning-verify` to recheck these
 field associations. A match can trigger extra calls at depths 2 through 4.
 
+### Choosing which producer versions to accept
+
+To accept only observations from Quant 2 and 3, pass
+`--evidence-from quant 2 --evidence-from quant 3` to both `planning-brief` and
+`planning-verify`. This requires at least one observation. Every direct producer
+must match an allowed domain and version exactly. The chain check still covers
+earlier collection receipts without requiring them on this list. An incompatible
+source stops planning before model calls or review resumption.
+
+```python
+from palamedes_sdk.modules import SourcePolicy
+
+policy = SourcePolicy((("quant", "2"), ("quant", "3")))
+```
+
+In Python, pass `source_policy=policy` to `Module`, `generate_planning_brief` or
+`verify_planning_generation`. Supply the trusted list again when verifying.
+The planning summary includes `source_policy_checked` only when that run checked
+the list. The host still verifies producer identity and permission to share.
+
+The built-in Quant converter accepts collection version 1. Comparisons check
+the recorded input checks against Quant version 2 for rows or version 3 for
+verified stored files. Replay does not reopen those files.
+
 ### Replaying planning inputs and host decisions
 
 If planning used a context file, supply the same file during verification.

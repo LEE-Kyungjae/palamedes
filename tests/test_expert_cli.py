@@ -217,6 +217,31 @@ class ExpertCliTests(unittest.TestCase):
         cli(self.root, *verify, "--evidence", second, success=False)
         self.assertEqual(len(self.calls), 2)
 
+    def test_evidence_source_allowlist_precedes_provider_and_replays(self):
+        from test_quant_handoff import cli
+
+        pair = example_set()
+        path = self.root / "sources.json"
+        write_generation(path, pair.to_dict())
+        wrong = ("--evidence-from", "inventory", "2")
+        allowed = (*wrong, "--evidence-from", "inventory", "1")
+        self.assertIn("upstream", self.cli(*allowed, success=False))
+        self.assertIn("upstream", self.cli("--evidence", path, *wrong, "--expert-depth", "4", success=False))
+        self.assertFalse(self.calls)
+        self.assertFalse(self.output.exists())
+        cite_all(self.responses[-1], pair.checked_observations())
+        summary = self.cli("--evidence", path, *allowed)
+        self.assertTrue(summary["source_policy_checked"])
+        receipt = self.root / "summary.json"
+        write_generation(receipt, summary)
+        verify = ["planning-verify", "--generation", self.output, "--receipt", receipt]
+        self.assertIn("upstream", cli(self.root, *verify, *wrong, success=False))
+        self.assertNotIn("source_policy_checked", cli(self.root, *verify))
+        result = cli(self.root, *verify, "--evidence", path, *allowed)
+        self.assertTrue(result["source_policy_checked"])
+        self.assertTrue(result["evidence_checked"])
+        self.assertEqual(len(self.calls), 2)
+
     def test_repeated_sources_and_offline_verification_with_shared_ancestors(self):
         pair = example_set()
         options = []

@@ -3778,6 +3778,11 @@ def _add_prompt_options(parser: argparse.ArgumentParser) -> None:
                         help="Load a trusted technique TSV. Repeat for more files.")
 
 
+def _add_source_policy(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--evidence-from", action="append", nargs=2, metavar=("DOMAIN", "VERSION"),
+                        help="Require evidence from these direct producers. Repeat for each allowed pair.")
+
+
 def build_parser() -> argparse.ArgumentParser:
     from palamedes_chat import provider_names
     from palamedes_sdk.quant_cli import add_quant_commands
@@ -3834,6 +3839,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_prompt_preview)
 
     s = sub.add_parser("planning-verify", help="Recheck a planning result and receipt chain offline.")
+    _add_source_policy(s)
     s.add_argument("--generation", required=True, help="Saved planning generation JSON.")
     s.add_argument("--evidence", action="append",
                    help="Check the original observations in order. Repeat for multiple files.")
@@ -3852,6 +3858,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--plan-scale", choices=("auto", "decision", "feature", "content", "service", "platform"), default="auto")
     s.add_argument("--planning-stage", choices=("direction", "concept", "approval", "delivery"), default="approval")
     _add_prompt_options(s)
+    _add_source_policy(s)
     s.add_argument("--evidence", action="append",
                    help="Verified observation, observation set or module outcome. Repeat for multiple sources.")
     s.add_argument("--max-calls", type=int, help="Limit model calls across refinement and both planning steps.")

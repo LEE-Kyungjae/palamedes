@@ -8,9 +8,31 @@ import re
 
 from palamedes_observe import fingerprint
 
-from .dataground_artifacts import StoredArtifactCheck, check_delivery_reference, delivery_manifest
+from .dataground_artifacts import StoredArtifactCheck, check_delivery_reference, delivery_manifest, valid_stored_checks
 from .expert_domains import COLLECTION, QUANT
-from .modules import InputChecks, Module, run_module
+from .modules import InputChecks, Module, SourcePolicy, run_module
+
+
+_COLLECTION_VERSION = "1"
+_COLLECTION_SOURCE = SourcePolicy((("collection", _COLLECTION_VERSION),))
+_ROW_VERSION = "2"
+_STORED_VERSION = "3"
+_RECORD_CHECK = "captured_record_against_content_hash"
+
+
+def verify_capture_versions(source: dict, quant: dict) -> None:
+    """Check versions and declared checks after verifying the two-receipt chain."""
+    _COLLECTION_SOURCE.require((source,))
+    if source.get("input_checks", []) not in ([], [_RECORD_CHECK]):
+        raise ValueError("Unsupported collection input checks")
+    version = quant["version"]
+    if quant["domain"] != "quant" or version not in (_ROW_VERSION, _STORED_VERSION):
+        raise ValueError("Unsupported Quant capture version")
+    if version == _STORED_VERSION:
+        if not valid_stored_checks(quant.get("input_checks")):
+            raise ValueError("Missing or inconsistent stored artifact checks")
+    elif "input_checks" in quant:
+        raise ValueError("Unexpected checks for a Quant row")
 
 
 def _text(obj, key):
@@ -170,7 +192,7 @@ def _check_record_hash(inputs):
     record = inputs["capture_record"]
     if not isinstance(record, dict) or not record or fingerprint(record) != inputs["capture"].get("content_hash"):
         raise ValueError("Captured record hash mismatch")
-    return InputChecks(("captured_record_against_content_hash",))
+    return InputChecks((_RECORD_CHECK,))
 
 
 def _check_capture_record(record, capture, linked, position, entry, delivery):
@@ -320,7 +342,7 @@ def collection_module(verify_link):
             raise ValueError("Unverified capture or conflicting verification report")
         return (identity, checksum)
 
-    return Module("collection", "1", COLLECTION, execute, verify, check_input=_check_record_hash)
+    return Module("collection", _COLLECTION_VERSION, COLLECTION, execute, verify, check_input=_check_record_hash)
 
 
 def quant_module(from_capture, *, require_entitlement=None, stored_artifact=None):
@@ -375,8 +397,9 @@ def quant_module(from_capture, *, require_entitlement=None, stored_artifact=None
 
     # An entitlement for local research does not authorize sharing the claim with a model.
     fields = ("evidence_id", "claim") if require_entitlement is None else None
-    return Module("quant", "2" if stored_artifact is None else "3", QUANT, execute, verify, upstream_domain="collection",
-                  observation_fields=fields, check_input=check_input)
+    version = _ROW_VERSION if stored_artifact is None else _STORED_VERSION
+    return Module("quant", version, QUANT, execute, verify, upstream_domain="collection",
+                  observation_fields=fields, check_input=check_input, source_policy=_COLLECTION_SOURCE)
 
 
 def capture_to_quant(capture, artifact, row, *, cutoff, verify_link, from_capture, record,

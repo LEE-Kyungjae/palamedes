@@ -144,6 +144,28 @@ def verify_receipt_chain(receipts, receipt_id: str) -> None:
 
 
 @dataclass(frozen=True)
+class SourcePolicy:
+    """Exact (domain, version) pairs a consumer accepts from its direct producers."""
+
+    allowed: tuple[tuple[str, str], ...]
+
+    def __post_init__(self):
+        if (not isinstance(self.allowed, tuple) or not self.allowed
+                or any(not isinstance(pair, tuple) or len(pair) != 2 or not _ids(pair)
+                       or any(value != value.strip() for value in pair) for pair in self.allowed)
+                or len(set(self.allowed)) != len(self.allowed)):
+            raise ValueError("Expected distinct source domain and version pairs")
+
+    def require(self, receipts: tuple[dict, ...]) -> None:
+        """Check producer labels on already verified receipts. Never infer version ordering."""
+        if not isinstance(receipts, tuple) or not receipts:
+            raise ValueError("Source policy requires upstream evidence")
+        if any(not isinstance(r, dict) or (r.get("domain"), r.get("version")) not in self.allowed
+               for r in receipts):
+            raise ValueError("Unsupported upstream module or version")
+
+
+@dataclass(frozen=True)
 class Module:
     domain: str
     version: str
@@ -158,12 +180,18 @@ class Module:
 
     # Existing single-observation consumers expect a mapping. Lists require an explicit opt-in.
     consumes_observation_set: bool = False
+    source_policy: Optional[SourcePolicy] = None
 
     def __post_init__(self):
         if not _ids((self.domain, self.version)):
             raise ValueError("A module requires a domain and version")
         if self.upstream_domain is not None and not _ids((self.upstream_domain,)):
             raise ValueError("Invalid upstream domain")
+        if self.source_policy is not None:
+            if not isinstance(self.source_policy, SourcePolicy):
+                raise ValueError("Expected a source policy")
+            if self.upstream_domain and any(domain != self.upstream_domain for domain, _ in self.source_policy.allowed):
+                raise ValueError("Source policy conflicts with upstream domain")
         if self.observation_fields is not None:
             fields = self.observation_fields
             if (not isinstance(fields, tuple) or len(fields) != 2
@@ -197,14 +225,20 @@ def _unique_observations(items):
     return items
 
 
-def verify_parent_observations(receipts, receipt_id: str, observations: list[dict]) -> None:
+def verify_parent_observations(receipts, receipt_id: str, observations: list[dict], *,
+                               source_policy: Optional[SourcePolicy] = None) -> None:
     """Bind each citation to the corresponding direct parent in a saved receipt graph."""
     verify_receipt_chain(receipts, receipt_id)
     ids = _parent_ids(receipts[-1])
     if not isinstance(observations, list) or len(observations) != len(ids):
         raise ValueError("Observations must match the direct parents")
     by_id = {fingerprint(item): item for item in receipts[:-1]}
-    _unique_observations([_checked_projection(item, by_id[key]) for item, key in zip(observations, ids)])
+    direct = tuple(by_id[key] for key in ids)
+    if source_policy is not None:
+        if not isinstance(source_policy, SourcePolicy):
+            raise ValueError("Expected a source policy")
+        source_policy.require(direct)
+    _unique_observations([_checked_projection(item, parent) for item, parent in zip(observations, direct)])
 
 
 @dataclass(frozen=True)
@@ -330,10 +364,12 @@ def run_module(module: Module, request: str, inputs: dict, *,
             raise ValueError("Required upstream module missing")
         snapshot = deepcopy(inputs)
         _check_data(snapshot)
+        direct = ()
         if module.consumes_observation_set:
             if not isinstance(parent, ObservationSet):
                 raise ValueError("Expected a verified observation set")
             snapshot["upstream"] = parent.checked_observations(module.upstream_domain)
+            direct = tuple(item.receipt for item in parent.observations)
             del receipt["parent_id"]
             receipt.update(contract=JOIN_CONTRACT, parent_ids=[item.receipt_id for item in parent.observations])
         elif parent is not None:
@@ -342,7 +378,10 @@ def run_module(module: Module, request: str, inputs: dict, *,
                 raise ValueError("Expected an upstream outcome")
             consume = parent.checked_observation if module.consumes_observation else parent.checked_output
             snapshot["upstream"] = consume(module.upstream_domain)
+            direct = (parent.receipt,)
             receipt["parent_id"] = parent.receipt_id
+        if module.source_policy is not None:
+            module.source_policy.require(direct)
         receipt["input_id"] = fingerprint(snapshot)
         if prepared_prompt is not None:
             if not enabled:
