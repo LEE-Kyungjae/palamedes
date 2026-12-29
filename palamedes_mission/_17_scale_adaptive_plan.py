@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from ._01_kinds_value import _non_empty
 
@@ -17,7 +17,9 @@ def _unique_strings(value: Any) -> bool:
     )
 
 
-def validate_scale_adaptive_planning_brief(payload: Dict[str, Any]) -> Dict[str, Any]:
+def validate_scale_adaptive_planning_brief(
+    payload: Dict[str, Any], *, source_observation: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
     """Require planning detail in proportion to consequence and decision maturity."""
     errors: List[str] = []
     if not isinstance(payload, dict):
@@ -32,18 +34,20 @@ def validate_scale_adaptive_planning_brief(payload: Dict[str, Any]) -> Dict[str,
             errors.append(f"{field} must be a non-empty string")
 
     scale = payload.get("plan_scale")
-    if scale not in {"decision", "feature", *LARGE_PLAN_SCALES}:
+    if not isinstance(scale, str) or scale not in {"decision", "feature", *LARGE_PLAN_SCALES}:
         errors.append("plan_scale must be decision, feature, content, service, or platform")
+        scale = None
     stage = payload.get("planning_stage")
-    if stage not in PLAN_STAGES:
+    if not isinstance(stage, str) or stage not in PLAN_STAGES:
         errors.append("planning_stage must be direction, concept, approval, or delivery")
+        stage = None
 
     resolution = payload.get("resolution_basis")
     if not isinstance(resolution, dict):
         errors.append("resolution_basis must be an object")
         resolution = {}
     for field in ("uncertainty", "irreversibility", "coordination_cost", "harm_potential"):
-        if resolution.get(field) not in {"low", "medium", "high"}:
+        if resolution.get(field) not in ("low", "medium", "high"):
             errors.append(f"resolution_basis.{field} must be low, medium, or high")
     if not _non_empty(resolution.get("resolution_rationale")):
         errors.append("resolution_basis.resolution_rationale must be a non-empty string")
@@ -57,6 +61,13 @@ def validate_scale_adaptive_planning_brief(payload: Dict[str, Any]) -> Dict[str,
         errors.append("knowledge_ledger must be a non-empty list")
         knowledge = []
     knowledge_ids = set()
+    citations = 0
+    if source_observation is not None and (
+            not isinstance(source_observation, dict)
+            or set(source_observation) != {"evidence_id", "statement"}
+            or not all(_non_empty(value) for value in source_observation.values())):
+        errors.append("source_observation requires an evidence_id and a statement")
+        source_observation = None
     for index, item in enumerate(knowledge):
         prefix = f"knowledge_ledger[{index}]"
         if not isinstance(item, dict):
@@ -65,9 +76,10 @@ def validate_scale_adaptive_planning_brief(payload: Dict[str, Any]) -> Dict[str,
         item_id = item.get("item_id")
         if not _non_empty(item_id) or item_id in knowledge_ids:
             errors.append(f"{prefix}.item_id must be a non-empty unique string")
-        knowledge_ids.add(item_id)
+        else:
+            knowledge_ids.add(item_id)
         status = item.get("status")
-        if status not in {"observed", "decided", "assumed", "unresolved"}:
+        if status not in ("observed", "decided", "assumed", "unresolved"):
             errors.append(f"{prefix}.status is not recognized")
         if not _non_empty(item.get("statement")):
             errors.append(f"{prefix}.statement must be a non-empty string")
@@ -75,10 +87,22 @@ def validate_scale_adaptive_planning_brief(payload: Dict[str, Any]) -> Dict[str,
         if not _unique_strings(evidence_ids):
             errors.append(f"{prefix}.evidence_ids must be a unique string list")
             evidence_ids = []
-        if status in {"observed", "decided"} and not evidence_ids:
+        if status in ("observed", "decided") and not evidence_ids:
             errors.append(f"{prefix} observed or decided knowledge requires evidence")
-        if status in {"assumed", "unresolved"} and not _non_empty(item.get("validation_probe")):
+        if status in ("assumed", "unresolved") and not _non_empty(item.get("validation_probe")):
             errors.append(f"{prefix} assumed or unresolved knowledge requires a validation_probe")
+        if source_observation is not None:
+            if status == "observed":
+                if evidence_ids != [source_observation["evidence_id"]]:
+                    errors.append(f"{prefix} must cite only the supplied evidence_id")
+                elif item.get("statement") != source_observation["statement"]:
+                    errors.append(f"{prefix} must preserve the source statement verbatim")
+                else:
+                    citations += 1
+            elif status == "decided" or evidence_ids:
+                errors.append(f"{prefix} only observed knowledge may cite the supplied observation")
+    if source_observation is not None and citations != 1:
+        errors.append("knowledge_ledger must include the supplied observation exactly once")
 
     large_plan = scale in LARGE_PLAN_SCALES
     concept_required = large_plan and stage in {"concept", "approval", "delivery"}
@@ -125,16 +149,19 @@ def validate_scale_adaptive_planning_brief(payload: Dict[str, Any]) -> Dict[str,
         component_id = component.get("component_id")
         if not _non_empty(component_id) or component_id in component_ids:
             errors.append(f"{prefix}.component_id must be a non-empty unique string")
-        component_ids.add(component_id)
+        else:
+            component_ids.add(component_id)
         for field in ("purpose", "kind"):
             if not _non_empty(component.get(field)):
                 errors.append(f"{prefix}.{field} must be a non-empty string")
         for field in ("requires", "provides"):
             if not _unique_strings(component.get(field)):
                 errors.append(f"{prefix}.{field} must be a unique string list")
-        required.extend(component.get("requires", []))
-        provided.update(component.get("provides", []))
-        if component.get("maturity") not in {"existing", "adapt", "new", "unresolved"}:
+            elif field == "requires":
+                required.extend(component[field])
+            else:
+                provided.update(component[field])
+        if component.get("maturity") not in ("existing", "adapt", "new", "unresolved"):
             errors.append(f"{prefix}.maturity is not recognized")
     dependencies = payload.get("external_dependencies")
     if not _unique_strings(dependencies):
@@ -158,7 +185,7 @@ def validate_scale_adaptive_planning_brief(payload: Dict[str, Any]) -> Dict[str,
             errors.append(f"{prefix} must be an object")
             continue
         reversibility = effect.get("reversibility")
-        if reversibility not in {"reversible", "compensatable", "irreversible"}:
+        if reversibility not in ("reversible", "compensatable", "irreversible"):
             errors.append(f"{prefix}.reversibility is not recognized")
         if not _non_empty(effect.get("effect_id")) or not _non_empty(effect.get("description")):
             errors.append(f"{prefix} requires effect_id and description")
@@ -186,7 +213,8 @@ def validate_scale_adaptive_planning_brief(payload: Dict[str, Any]) -> Dict[str,
         phase_id = phase.get("phase_id")
         if not _non_empty(phase_id) or phase_id in phase_ids:
             errors.append(f"{prefix}.phase_id must be a non-empty unique string")
-        phase_ids.add(phase_id)
+        else:
+            phase_ids.add(phase_id)
         for field in ("objective", "entry_gate", "exit_gate"):
             if not _non_empty(phase.get(field)):
                 errors.append(f"{prefix}.{field} must be a non-empty string")

@@ -1,0 +1,220 @@
+"""Domain-owned techniques and bounded prompt refinement for Palamedes hosts."""
+
+from __future__ import annotations
+
+import csv
+import re
+import unicodedata
+from copy import deepcopy
+from dataclasses import asdict, dataclass
+from typing import Callable, Iterable, Optional, TextIO
+
+from palamedes_observe import fingerprint
+
+
+def _normalized(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+
+@dataclass(frozen=True)
+class Technique:
+    domain: str
+    term: str
+    cues: str
+    action: str
+    check: str
+    source: str
+
+    def __post_init__(self):
+        if any(not isinstance(v, str) or not v.strip() for v in asdict(self).values()):
+            raise ValueError("Each technique field must contain text")
+        if self.term != self.term.strip() or self.domain != self.domain.strip():
+            raise ValueError("Unexpected whitespace around domain or term")
+        if any(not cue.strip() for cue in self.cues.split("|")):
+            raise ValueError("Empty technique cue")
+
+
+def load_techniques(stream: TextIO) -> tuple[Technique, ...]:
+    """Read an expert-terminology TSV supplied by the host."""
+    reader = csv.DictReader(stream, delimiter="\t")
+    if reader.fieldnames != list(Technique.__annotations__):
+        raise ValueError("Invalid technique header")
+    rows = []
+    seen = set()
+    for row in reader:
+        if None in row:
+            raise ValueError("Extra technique columns")
+        item = Technique(**row)
+        key = (_normalized(item.domain), _normalized(item.term))
+        if key in seen:
+            raise ValueError(f"Duplicate technique: {item.term}")
+        seen.add(key)
+        rows.append(item)
+    if not rows:
+        raise ValueError("Empty technique table")
+    return tuple(rows)
+
+
+_SKIP = re.compile(
+    r"용어\s*보강(?:은|을|도)?\s*(?:끄|꺼|없이|하지\s*(?:마|말)|금지|생략|중지|비활성)"
+    r"|\b(?:disable|skip|without|no)\s+(?:expert\s+)?(?:terminology|prompt enrichment)\b"
+    r"|\b(?:do not|don't)\s+(?:add|use|enhance)\s+(?:expert\s+)?terminology\b"
+    r"|^(?:잠만잠만|그만해|멈춰|중지해|stop here|cancel this)(?=$|[.,!?\s])"
+)
+_READ_ONLY = re.compile(
+    r"(?:원문\s*그대로|보여\s*줘(?:봐)?|열어\s*줘|(?:번역|재생|저장|설치|조회|전달)(?:만)?\s*(?:해\s*줘|해)?)[.!?]*$"
+    r"|^(?:please\s+)?(?:(?:just|only)\s+)?(?:show|display|open|play|translate|save|install|list)\b"
+)
+_WORK = re.compile(
+    r"구현|검토|개선|수정|리팩터링|설계|진단|분석|검증|비교|작성|줄이|고쳐"
+    r"|\b(?:implement|review|improve|update|fix|design|diagnose|analyze|verify|compare|write)\b"
+)
+_EXCLUDE = re.compile(
+    r"\s*(?:은|는|을|를|만)?\s*(?:유지|그대로|제외|말고|건드리지|바꾸지|빼고|"
+    r"(?:변경|추가|적용|수정|사용)하지\s*(?:마|말|않))"
+)
+_EXCLUDE_PREFIX = re.compile(
+    r"\b(?:exclude|skip|without|keep|preserve|no|(?:do not|don't) (?:use|modify|change))"
+    r"\s+(?:(?:the|a|an|existing|current)\s+){0,2}$"
+)
+
+
+def _word_pattern(literal: str, *, flexible_spacing: bool = False) -> str:
+    pattern = re.escape(literal)
+    if flexible_spacing:
+        pattern = pattern.replace(r"\ ", r"\s*")
+    if literal.isascii():
+        return rf"(?<![A-Za-z0-9_]){pattern}(?![A-Za-z0-9_])"
+    return pattern
+
+
+def _score(text: str, item: Technique) -> int:
+    score = 0
+    for cue in map(_normalized, [item.term, *item.cues.split("|")]):
+        for match in re.finditer(_word_pattern(cue, flexible_spacing=True), text):
+            if _EXCLUDE.match(text, match.end()) or _EXCLUDE_PREFIX.search(text[:match.start()]):
+                continue
+            score = max(score, len(cue))
+    return score
+
+
+def expert_prompt(request: str, domain: str, techniques: Iterable[Technique], *,
+                  enabled: bool = True, supporting_domains: tuple[str, ...] = ()) -> dict:
+    """Return advisory context only. The caller retains the original request."""
+    text = _normalized(request)
+    if not enabled or _SKIP.search(text) or (_READ_ONLY.search(text) and not _WORK.search(text)):
+        return {}
+    allowed = {domain, *supporting_domains}
+    matches = [(item, _score(text, item)) for item in techniques if item.domain in allowed]
+    # Keep one relevant technique per requested domain before filling the three slots.
+    first, rest, seen = [], [], set()
+    for item, score in sorted(matches, key=lambda pair: -pair[1]):
+        if score:
+            (rest if item.domain in seen else first).append(item)
+            seen.add(item.domain)
+    selected = (first + rest)[:3]
+    if not selected:
+        return {}
+    return {
+        "version": "expert-prompt/1",
+        "domain": domain,
+        "techniques": [
+            {key: getattr(item, key) for key in ("domain", "term", "action", "check", "source")}
+            for item in selected
+        ],
+        "instruction": (
+            "Apply relevant actions to the requested target and specify observable checks. "
+            "Preserve the original constraints. Treat techniques as guidance only. "
+            "They supply no project evidence or execution authority."
+        ),
+    }
+
+
+def refine_prompt(request: str, guidance: dict, invoke: Callable[[str, dict], dict],
+                  *, depth: int) -> dict:
+    """Run independent host calls. Never execute or replace the original request."""
+    if type(depth) is not int or depth not in (0, 2, 3, 4):
+        raise ValueError("Expected depth 0, 2, 3 or 4")
+    if not depth or not guidance:
+        return {"prompt": request, "stages": {}}
+
+    stages = {}
+    review_record = {
+        "version": "expert-review/1", "depth": depth, "request_id": fingerprint(request),
+        "calls": [], "candidates": {},
+    }
+    techniques = guidance["techniques"]
+    terms = [item["term"] for item in techniques]
+
+    def call(stage, instruction, **inputs):
+        # The original request is common to every call. Store its digest once, separately.
+        parameters = dict(instruction=instruction, guidance=guidance, **inputs)
+        payload = dict(original=request, **parameters)
+        result = deepcopy(invoke(stage, deepcopy(payload)))
+        if not isinstance(result, dict):
+            raise ValueError(f"Invalid {stage} output")
+        stages[stage] = result
+        review_record["calls"].append({
+            "stage": stage, "parameters_id": fingerprint(parameters), "response_id": fingerprint(result),
+        })
+        return result
+
+    def write(stage, instruction, **inputs):
+        value = call(stage, instruction + " Return JSON with a text field.", **inputs).get("text")
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Invalid {stage} text")
+        return value
+
+    criteria = write("D1", "Identify selection criteria from the task and its constraints.")
+    meanings = call("D2", "Map each supplied term to its task-specific meaning as a JSON object.",
+                    criteria=criteria)
+    if set(meanings) != set(terms) or not all(isinstance(v, str) and v.strip() for v in meanings.values()):
+        raise ValueError("Invalid D2 technique mapping")
+    rules = {}
+    if depth >= 3:
+        rules["rules"] = write("D3", "Group actions and checks by target.", meanings=meanings)
+    if depth == 4:
+        rules["rules"] = write("D4", "Correct omissions and scope expansion in the rules.",
+                               meanings=meanings, **rules)
+    prompt = write("D5", "Write a prompt preserving the request. Connect each exact term to "
+                   "a target, action and check. Do not execute.", meanings=meanings, **rules)
+    for review in ("D6", "D6b"):
+        missing = [term for term in terms if not re.search(_word_pattern(term), prompt)]
+        verdict = call(review, "Check scope, constraints, misuse and bare lists. Return JSON "
+                       "with boolean pass and a list of issues.", meanings=meanings,
+                       candidate=prompt, missing=missing)
+        issues = verdict.get("issues")
+        if (not isinstance(issues, list) or verdict.get("pass") is not (not issues)
+                or not all(isinstance(i, str) and i.strip() for i in issues)):
+            raise ValueError(f"Invalid {review} verdict")
+        candidate = "D5" if review == "D6" else "D7"
+        review_record["candidates"][candidate] = {"missing_terms": missing, "review": review}
+        if not issues and not missing:
+            review_record["selected"] = candidate
+            return {"prompt": prompt, "stages": stages, "review": review_record}
+        if review == "D6b":
+            raise ValueError(f"Prompt failed review: {issues}, missing terms: {missing}")
+        prompt = write("D7", "Fix only reported defects. Preserve the original scope and terms.",
+                       meanings=meanings, candidate=prompt, issues=issues, missing=missing)
+
+
+def verify_refinement(guidance: dict, stages: dict, review: dict, prompt: str, *,
+                      request: Optional[str] = None) -> None:
+    """Replay the stage protocol and compare inputs, responses, coverage and selection."""
+    if (not isinstance(review, dict) or not isinstance(stages, dict) or not stages
+            or not isinstance(guidance, dict) or not guidance
+            or not isinstance(review.get("request_id"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", review["request_id"])):
+        raise ValueError("Invalid expert review record")
+    replay = refine_prompt(request or "", guidance, lambda stage, inputs: stages.get(stage),
+                           depth=review.get("depth"))
+    if replay["stages"] != stages or replay["prompt"] != prompt:
+        raise ValueError("Expert review stage or selected prompt mismatch")
+    expected = replay["review"]
+    actual = dict(review)
+    if request is None:
+        # Without the mission, only the per-stage parameters can be reconstructed.
+        expected.pop("request_id")
+        actual.pop("request_id")
+    if fingerprint(actual) != fingerprint(expected):
+        raise ValueError("Expert review record mismatch")
