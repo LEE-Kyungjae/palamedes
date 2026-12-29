@@ -98,6 +98,19 @@ domains. `--expert-catalog` accepts a trusted UTF-8 TSV with the columns
 calls in total when a technique matches. One repair and recheck cost two more
 calls. Set `--max-calls` to bound the total.
 
+Python callers can pass `supporting_domains=("quant", "collection")` directly
+to `generate_planning_brief`. An explicit `techniques` tuple replaces the
+defaults. Pass an empty tuple to use no techniques.
+
+Planning also recognizes two pairs of mission fields. A consequential choice
+with a success signal suggests a decision gate. A next probe with falsifiers
+or hypotheses suggests a validation probe. The technique's `source_fields`
+lists the field names. For example, `["next_probe", "falsifiers"]` tells the
+planner what to test and what would count against it. The selector never
+uses evidence or context to add techniques. Non-goals and explicit restrictions
+can suppress a match. Pass `--mission` to `planning-verify` to recheck these
+field associations. A match can trigger extra calls at depths 2 through 4.
+
 Planning module version 2 stores the model's stage responses in `expert_stages`
 and their input and output fingerprints in `expert_review.calls`. The common
 request fingerprint is in `expert_review.request_id`. Pass `--mission` to check

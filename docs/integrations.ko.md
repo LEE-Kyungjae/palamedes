@@ -92,6 +92,18 @@ python3 palamedes.py planning-verify --mission "$run/plan/mission.json" \
 7회, 8회를 호출합니다. 수정과 재검토를 한 차례 진행하면 두 번 더 호출합니다.
 `--max-calls`로 전체 호출 횟수를 제한할 수 있습니다.
 
+Python에서는 `generate_planning_brief`에 `supporting_domains=("quant", "collection")`을
+지정하면 두 분야의 내장 기법도 선택할 수 있습니다. `techniques`를 직접 지정하면
+그 목록만 씁니다. 빈 튜플을 넘기면 기법을 선택하지 않습니다.
+
+기획 모듈은 미션의 두 필드를 짝지어 기법을 고르기도 합니다. 결정할 사안과 성공 기준이
+있으면 진행 여부를 판단할 조건을, 다음 검증 과제와 반증 조건이나 가설이 있으면
+검증 방법을 제안합니다. 각 기법의 `source_fields`에는 선택에 쓴 필드 이름이 남습니다.
+예를 들어 `["next_probe", "falsifiers"]`는 무엇을 검사하고 어떤 결과가 나오면 가설을
+기각할지 알려 줍니다. 참고 자료와 맥락은 기법을 추가하는 데 쓰지 않습니다. 제외 범위나
+명시한 제약에 따라 기법을 뺄 수 있습니다. `planning-verify`에 `--mission`을 지정하면
+필드와 기법의 연결도 다시 확인합니다. 깊이 2~4에서는 이 선택으로 호출이 늘 수 있습니다.
+
 기획 모듈 버전 2는 모델의 단계별 응답을 `expert_stages`에, 각 단계의 입출력 지문을
 `expert_review.calls`에 저장합니다. 공통 원문의 지문은 `expert_review.request_id`에
 있습니다. 원문까지 대조하려면 `--mission`을 지정하세요. 후보별 누락 용어는

@@ -9,7 +9,6 @@ from pathlib import Path
 from palamedes_observe import fingerprint
 from palamedes_planning_brief import generate_planning_brief, write_generation
 from palamedes_sdk.evidence_modules import capture_to_quant
-from palamedes_sdk.expert_domains import planning_techniques
 from palamedes_sdk.modules import Observation
 
 
@@ -94,7 +93,7 @@ def plan(source: Path, directory: Path) -> None:
     receipts = []
     result = generate_planning_brief(
         mission, FixedPlanner(), planning_stage="direction", evidence=observation,
-        techniques=planning_techniques(domains), supporting_domains=domains,
+        supporting_domains=domains,
         max_calls=2, record=receipts.append,
     )
     summary = {"parents": [*observation.parents, observation.receipt],
