@@ -877,18 +877,28 @@ and values, evidence IDs, cutoff, difference, direction, comparison receipt ID
 and limitations with the planning model. Keep the private input and report on
 the Quant host.
 
-The first command replays the comparison and checks both claims in order before
-writing the context. The second checks that file. Send `pair.json` and
-`calculation.json` together to the planning host. The third command previews
-the inputs and call budget for `mission.json` without contacting a model.
+On the Quant host, replay the comparison and check both claims in order before
+writing the context. The second command checks that file and returns a
+`context_binding` for the text and the ordered receipts of the two direct Quant sources.
 
 ```sh
 palamedes quant-verify --input input.json --report report.json --evidence pair.json \
   --export-context calculation.json
 palamedes quant-verify --input input.json --report report.json --evidence pair.json \
-  --context-file calculation.json
+  --context-file calculation.json > quant-check.json
+```
+
+Send `pair.json` and `calculation.json` to the planning host. Obtain `quant-check.json`
+through a trusted channel. Someone able to replace all three files can also replace
+the expected value. Read it before the first preview.
+
+```sh
+binding="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["context_binding"])' < quant-check.json)"
+```
+
+```sh
 palamedes prompt-preview --mission mission.json --evidence pair.json --context-file calculation.json \
-  --expert-domain quant --expert-depth 2 --planning-stage direction > preview.json
+  --expect-context-binding "$binding" --expert-domain quant --expert-depth 2 --planning-stage direction > preview.json
 ```
 
 The first command below calls the model. It stops before that call if the
@@ -898,11 +908,22 @@ original claims and context. To recheck the arithmetic, repeat the second
 
 ```sh
 palamedes planning-brief --mission mission.json --evidence pair.json --context-file calculation.json \
-  --expert-domain quant --expert-depth 2 --planning-stage direction --expect-preview preview.json \
-  --output generation.json > receipt.json
+  --expect-context-binding "$binding" --expert-domain quant --expert-depth 2 --planning-stage direction \
+  --expect-preview preview.json --output generation.json > receipt.json
 palamedes planning-verify --mission mission.json --generation generation.json --receipt receipt.json \
-  --evidence pair.json --context-file calculation.json
+  --evidence pair.json --context-file calculation.json --expect-context-binding "$binding"
 ```
+
+Check `context_binding_checked` in the verification result. Replay requires the
+original mission and context. Adding, dropping or reordering a direct Quant
+observation fails this check. You can include direct observations from other
+producers such as DataGround. Apply the source policy to their versions and
+required domains, and use the preview to check the full set of inputs.
+Supply the same binding when resuming a review.
+
+With the SDK, call `palamedes_sdk.context_binding.context_binding("quant", context, pair)`
+after the producer has verified its calculation. Pass that value as
+`expected_context_binding` to Planning preview, generation and verification.
 
 In Python, use `palamedes_sdk.quant_planning.comparison_context(result, samples,
 evidence=pair, **query)` as the `context` for preview, generation and verification.

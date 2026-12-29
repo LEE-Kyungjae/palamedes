@@ -9,6 +9,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Union
 
+from palamedes_sdk.context_binding import _require_recorded_binding, require_context_binding
 from palamedes_sdk.expert_catalog import read_catalogs
 from palamedes_sdk.expert_review import _preview_resume, preview_module_prompt, run_prompt_review
 from palamedes_sdk.review_summary import _planning_review_summary
@@ -213,7 +214,7 @@ def _review_resume(saved):
     return data["state"], data["usage"]
 
 
-def _review_scope(provider, mission_record, plan_scale, planning_stage, context, upstream):
+def _review_scope(provider, mission_record, plan_scale, planning_stage, context, upstream, context_binding=None):
     from palamedes_chat import _provider_execution_identity
 
     if not all(isinstance(getattr(provider, key, None), str) for key in ("provider_name", "model")):
@@ -223,6 +224,7 @@ def _review_scope(provider, mission_record, plan_scale, planning_stage, context,
         "system_id": _fingerprint(_REVIEW_SYSTEM),
         "mission_id": _fingerprint(mission_record), "context_id": _fingerprint(context),
         "sources_id": _fingerprint(upstream), "scale": plan_scale, "stage": planning_stage,
+        **({"context_binding": context_binding} if context_binding is not None else {}),
     }
 
 
@@ -261,6 +263,7 @@ def preview_planning_prompt(
     plan_scale: str = "auto", planning_stage: str = "approval", context: str = "",
     evidence: Optional[Union[Outcome, Observation, ObservationSet]] = None,
     source_policy: Optional[SourcePolicy] = None, bind_inputs: bool = False,
+    expected_context_binding: Optional[str] = None,
     resume_review: Optional[dict] = None, provider: Any = None,
 ) -> dict:
     """Check inputs, technique selection and the budget, optionally replaying a provider-bound review."""
@@ -280,6 +283,9 @@ def preview_planning_prompt(
                                   max_calls, expert_term_limit, expert_diagnostic)
         snapshot, binding = prepare_observation_inputs(inputs, evidence=evidence, source_policy=source_policy)
         _check_source_budget(_source_items(snapshot.get("upstream")))
+    if expected_context_binding is not None:
+        require_context_binding(expected_context_binding, context, evidence)
+        binding.update(context_binding_checked=True, context_binding=expected_context_binding)
     mission = _mission_payload(mission_record)
     profile = PromptProfile("planning", *_planning_options(expert_depth, supporting_domains, techniques))
     report = preview_module_prompt(
@@ -290,7 +296,8 @@ def preview_planning_prompt(
     )
     if resume_review is not None:
         state, _ = _review_resume(resume_review)
-        scope = _review_scope(provider, mission_record, plan_scale, planning_stage, context, snapshot.get("upstream"))
+        scope = _review_scope(provider, mission_record, plan_scale, planning_stage, context, snapshot.get("upstream"),
+                              expected_context_binding)
         report = _preview_resume(report, json.dumps(mission, ensure_ascii=False, sort_keys=True), state, scope)
         # Bind the outer checkpoint, which also covers planning usage.
         report["review_resume"]["checkpoint_id"] = resume_review["checkpoint_id"]
@@ -317,15 +324,19 @@ def generate_planning_brief(
     record: Optional[Callable[[dict], None]] = None,
     evidence: Optional[Union[Outcome, Observation, ObservationSet]] = None,
     source_policy: Optional[SourcePolicy] = None,
+    expected_context_binding: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Keep the planning wire format while allowing hosts to record module outcomes."""
+    if expected_context_binding is not None:
+        require_context_binding(expected_context_binding, context, evidence)
+
     def execute(inputs, guidance):
         if not isinstance(inputs["context"], str):
             raise ValueError("Expected planning context text")
         if assess is not None and not callable(assess):
             raise TypeError("Expected a planning assessment callback")
         result = _generate_brief(provider=provider, guidance=guidance, review_checkpoint=review_checkpoint,
-                                 resume_review=resume_review, **inputs)
+                                 resume_review=resume_review, context_binding=expected_context_binding, **inputs)
         return record_planning_checks(result, inputs, assess)
 
     def verify(inputs, result):
@@ -358,7 +369,7 @@ def generate_planning_brief(
 
 def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, context,
                     expert_depth, guidance, max_calls, upstream=None, review_checkpoint=None, resume_review=None,
-                    expert_term_limit=None, expert_diagnostic=False):
+                    expert_term_limit=None, expert_diagnostic=False, context_binding=None):
     if plan_scale not in PLAN_SCALES:
         raise ValueError(f"unsupported plan scale: {plan_scale}")
     if planning_stage not in PLAN_STAGES:
@@ -379,7 +390,7 @@ def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, con
             raise ValueError("Review checkpoints require a positive review depth and matching guidance")
         if review_checkpoint is not None and not callable(review_checkpoint):
             raise TypeError("Expected a planning checkpoint recorder")
-        scope = _review_scope(provider, mission_record, plan_scale, planning_stage, context, upstream)
+        scope = _review_scope(provider, mission_record, plan_scale, planning_stage, context, upstream, context_binding)
 
     def save_review(progress):
         data = {"contract": "palamedes-planning-review/1", "state": progress, "usage": deepcopy(usage)}
@@ -553,6 +564,7 @@ def _verify_guidance(generation, receipt, mission_record):
 
 def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), mission_record=None,
                                context=None, assess=None, source_policy: Optional[SourcePolicy] = None,
+                               expected_context_binding: Optional[str] = None,
                                include_review_summary: bool = False):
     """Recheck a saved local result and its receipt chain without contacting a provider."""
     if type(include_review_summary) is not bool:
@@ -573,6 +585,10 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
             raise ValueError("Unexpected source_observations on a single-parent receipt")
         items = list(sources.values())
     verify_parent_observations(chain, receipt_id, items, source_policy=source_policy)
+    if expected_context_binding is not None:
+        if mission_record is None:
+            raise ValueError("Rechecking a context binding requires the original mission")
+        _require_recorded_binding(expected_context_binding, context, chain)
     _check_source_budget(items)
     generation = Outcome(receipt, generation, receipt_id).checked_output("planning")
     version = "palamedes-planning-generation/2" if joined else "palamedes-planning-generation/1"
@@ -609,6 +625,7 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
     review = _verify_guidance(generation, receipt, mission_record)
     report = {
         "valid": True, "receipt_id": receipt_id, "mission_checked": mission_record is not None,
+        **({"context_binding_checked": True} if expected_context_binding is not None else {}),
         **({"source_policy_checked": True} if source_policy is not None else {}),
         **verify_planning_checks(generation, receipt, mission_record, context, assess),
         "domains": [entry["domain"] for entry in chain],
@@ -693,7 +710,8 @@ def cmd_prompt_preview(args: Any) -> None:
         raise ValueError("Provider options require a planning review checkpoint")
     bind = getattr(args, "bind_inputs", False) or any(
         getattr(args, key, None) is not None for key in
-        ("evidence", "evidence_from", "require_evidence_domain", "context_file", "plan_scale", "planning_stage")
+        ("evidence", "evidence_from", "require_evidence_domain", "context_file", "plan_scale", "planning_stage",
+         "expect_context_binding")
     )
     if args.module == "planning":
         mission, options, _ = _planning_command(args)
@@ -740,6 +758,7 @@ def cmd_planning_verify(args: Any) -> None:
         _read_object(args.generation), summary.get("receipt"), summary.get("receipt_id"),
         parents=summary.get("parents", ()), mission_record=_read_object(args.mission) if args.mission else None,
         include_review_summary=getattr(args, "review_summary", False),
+        expected_context_binding=getattr(args, "expect_context_binding", None),
         source_policy=_source_policy(args),
         context=context,
     )
@@ -792,6 +811,10 @@ def _planning_command(args):
             context = Path(args.context_file).expanduser().read_text(encoding="utf-8")
         except (OSError, ValueError) as exc:
             raise ValueError("Cannot read planning context") from exc
+    expected = getattr(args, "expect_context_binding", None)
+    if expected is not None:
+        # Check before constructing the provider, including on review resume.
+        require_context_binding(expected, context, evidence)
     options = dict(
         plan_scale=getattr(args, "plan_scale", None) or "auto",
         planning_stage=getattr(args, "planning_stage", None) or "approval",
@@ -800,6 +823,7 @@ def _planning_command(args):
         expert_diagnostic=getattr(args, "expert_diagnostic", False), techniques=techniques,
         supporting_domains=domains, max_calls=getattr(args, "max_calls", None),
         evidence=evidence, source_policy=_source_policy(args),
+        expected_context_binding=expected,
     )
     return mission, options, parents
 
@@ -849,6 +873,7 @@ def cmd_planning_brief(args: Any) -> None:
         "output": str(output),
         "receipt": receipts[0],
         "receipt_id": _fingerprint(receipts[0]),
+        **({"context_binding_checked": True} if options["expected_context_binding"] is not None else {}),
         **({"source_policy_checked": True} if policy is not None else {}),
         **({"parents": parents} if parents else {}),
         "planning_brief_id": result["planning_brief"]["planning_brief_id"],

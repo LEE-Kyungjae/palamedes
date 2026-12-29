@@ -249,15 +249,19 @@ def _unique_observations(items):
     return items
 
 
+def _direct_parent_receipts(receipts):
+    """Resolve the direct inputs of a verified chain in consumer order."""
+    by_id = {fingerprint(item): item for item in receipts[:-1]}
+    return tuple(by_id[key] for key in _parent_ids(receipts[-1]))
+
+
 def verify_parent_observations(receipts, receipt_id: str, observations: list[dict], *,
                                source_policy: Optional[SourcePolicy] = None) -> None:
     """Bind each citation to the corresponding direct parent in a saved receipt graph."""
     verify_receipt_chain(receipts, receipt_id)
-    ids = _parent_ids(receipts[-1])
-    if not isinstance(observations, list) or len(observations) != len(ids):
+    direct = _direct_parent_receipts(receipts)
+    if not isinstance(observations, list) or len(observations) != len(direct):
         raise ValueError("Observations must match the direct parents")
-    by_id = {fingerprint(item): item for item in receipts[:-1]}
-    direct = tuple(by_id[key] for key in ids)
     if source_policy is not None:
         if not isinstance(source_policy, SourcePolicy):
             raise ValueError("Expected a source policy")

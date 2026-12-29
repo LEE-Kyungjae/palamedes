@@ -3785,6 +3785,8 @@ def _add_prompt_options(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_source_policy(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--expect-context-binding", metavar="DOMAIN:ID",
+                        help="Check context and ordered direct sources against the producer's trusted value.")
     parser.add_argument("--evidence-from", action="append", nargs=2, metavar=("DOMAIN", "VERSION"),
                         help="Accept only direct evidence from these versions. Repeat for each allowed pair.")
     parser.add_argument("--require-evidence-domain", action="append", metavar="DOMAIN",
