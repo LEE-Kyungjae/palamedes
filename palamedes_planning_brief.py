@@ -246,13 +246,15 @@ def _planning_options(expert_depth, supporting_domains, techniques):
 
 
 def _planning_inputs(mission_record, plan_scale, planning_stage, context, expert_depth,
-                     max_calls, expert_term_limit, expert_diagnostic):
+                     max_calls, expert_term_limit, expert_diagnostic, expert_full):
     inputs = dict(mission_record=mission_record, plan_scale=plan_scale, planning_stage=planning_stage,
                   context=context, expert_depth=expert_depth, max_calls=max_calls)
     if expert_term_limit is not None:
         inputs["expert_term_limit"] = expert_term_limit
     if expert_diagnostic is not False:
         inputs["expert_diagnostic"] = expert_diagnostic
+    if expert_full is not False:
+        inputs["expert_full"] = expert_full
     return inputs
 
 
@@ -260,7 +262,7 @@ def preview_planning_prompt(
     mission_record: dict, *, expert_depth: Optional[int] = None, max_calls: Optional[int] = None,
     techniques: Optional[tuple[Technique, ...]] = None, supporting_domains: tuple[str, ...] = (),
     expert_candidate_limit: int = DEFAULT_CANDIDATE_LIMIT,
-    expert_term_limit: Optional[int] = None, expert_diagnostic: bool = False,
+    expert_term_limit: Optional[int] = None, expert_diagnostic: bool = False, expert_full: bool = False,
     plan_scale: str = "auto", planning_stage: str = "approval", context: str = "",
     evidence: Optional[Union[Outcome, Observation, ObservationSet]] = None,
     source_policy: Optional[SourcePolicy] = None, bind_inputs: bool = False,
@@ -281,7 +283,7 @@ def preview_planning_prompt(
     if (bind_inputs or resume_review is not None or evidence is not None or source_policy is not None or context
             or plan_scale != "auto" or planning_stage != "approval"):
         inputs = _planning_inputs(mission_record, plan_scale, planning_stage, context, expert_depth,
-                                  max_calls, expert_term_limit, expert_diagnostic)
+                                  max_calls, expert_term_limit, expert_diagnostic, expert_full)
         snapshot, binding = prepare_observation_inputs(inputs, evidence=evidence, source_policy=source_policy)
         _check_source_budget(_source_items(snapshot.get("upstream")))
     if expected_context_binding is not None:
@@ -293,7 +295,7 @@ def preview_planning_prompt(
         profile, _mission_request(mission), depth=expert_depth, reserved_calls=2,
         max_calls=max_calls, selection=planning_selection(mission, candidate_limit=expert_candidate_limit),
         term_limit=expert_term_limit,
-        diagnostic=expert_diagnostic,
+        diagnostic=expert_diagnostic, full=expert_full,
     )
     if resume_review is not None:
         state, _ = _review_resume(resume_review)
@@ -316,6 +318,7 @@ def generate_planning_brief(
     expert_candidate_limit: int = DEFAULT_CANDIDATE_LIMIT,
     expert_term_limit: Optional[int] = None,
     expert_diagnostic: bool = False,
+    expert_full: bool = False,
     review_checkpoint: Optional[Callable[[dict], None]] = None,
     resume_review: Optional[dict] = None,
     assess: Optional[Callable[[dict, str], dict]] = None,
@@ -357,7 +360,7 @@ def generate_planning_brief(
     mission = _mission_payload(mission_record) if isinstance(mission_record, dict) else {}
     request = _mission_request(mission)
     inputs = _planning_inputs(mission_record, plan_scale, planning_stage, context, expert_depth,
-                              max_calls, expert_term_limit, expert_diagnostic)
+                              max_calls, expert_term_limit, expert_diagnostic, expert_full)
     techniques, supporting_domains = _planning_options(expert_depth, supporting_domains, techniques)
     module = Module("planning", "2", techniques, execute, verify, supporting_domains=supporting_domains,
                     consumes_observation=evidence is not None and not isinstance(evidence, ObservationSet),
@@ -370,7 +373,7 @@ def generate_planning_brief(
 
 def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, context,
                     expert_depth, guidance, max_calls, upstream=None, review_checkpoint=None, resume_review=None,
-                    expert_term_limit=None, expert_diagnostic=False, context_binding=None):
+                    expert_term_limit=None, expert_diagnostic=False, expert_full=False, context_binding=None):
     if plan_scale not in PLAN_SCALES:
         raise ValueError(f"unsupported plan scale: {plan_scale}")
     if planning_stage not in PLAN_STAGES:
@@ -409,7 +412,7 @@ def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, con
     refinement = run_prompt_review(
         json.dumps(mission, ensure_ascii=False, sort_keys=True), guidance, invoke,
         depth=0 if expert_depth is None else expert_depth, max_calls=max_calls, reserved_calls=2,
-        scope=scope, resume=state, term_limit=expert_term_limit, diagnostic=expert_diagnostic,
+        scope=scope, resume=state, term_limit=expert_term_limit, diagnostic=expert_diagnostic, full=expert_full,
         checkpoint=save_review if review_checkpoint is not None else None,
     )
     stages, review = refinement["stages"], refinement.get("review")
@@ -680,7 +683,8 @@ def _review_writer(directory, output):
 def _expert_options(args, domain):
     depth = getattr(args, "expert_depth", None)
     review_shortlist_required({}, 0 if depth is None else depth, getattr(args, "expert_term_limit", None),
-                              diagnostic=getattr(args, "expert_diagnostic", False))
+                              diagnostic=getattr(args, "expert_diagnostic", False),
+                              full=getattr(args, "expert_full", False))
     if depth == 0:
         return depth, (), ()
     domains = tuple(getattr(args, "expert_domain", ()))
@@ -740,6 +744,7 @@ def cmd_prompt_preview(args: Any) -> None:
             selection=SelectionContext(candidate_limit=getattr(args, "expert_candidate_limit", DEFAULT_CANDIDATE_LIMIT)),
             term_limit=getattr(args, "expert_term_limit", None),
             diagnostic=getattr(args, "expert_diagnostic", False),
+            full=getattr(args, "expert_full", False),
             resume=_read_object(resume_path) if resume_path is not None else None, module_version=version,
         )
     print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
@@ -830,6 +835,7 @@ def _planning_command(args):
         context=context, expert_depth=depth, expert_term_limit=getattr(args, "expert_term_limit", None),
         expert_candidate_limit=getattr(args, "expert_candidate_limit", DEFAULT_CANDIDATE_LIMIT),
         expert_diagnostic=getattr(args, "expert_diagnostic", False), techniques=techniques,
+        expert_full=getattr(args, "expert_full", False),
         supporting_domains=domains, max_calls=getattr(args, "max_calls", None),
         evidence=evidence, source_policy=_source_policy(args),
         expected_context_binding=expected,
