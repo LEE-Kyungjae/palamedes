@@ -9,7 +9,7 @@ from typing import Callable, Optional, Union
 
 from palamedes_observe import fingerprint
 
-from .expert_prompt import SelectionContext, Technique, _normalized, expert_prompt
+from .expert_prompt import PromptProfile, SelectionContext, Technique, expert_prompt
 from .expert_review import verify_module_prompt
 
 
@@ -101,17 +101,9 @@ class Module:
             raise TypeError("Module requires execution and verification callbacks")
         if self.check_input is not None and not callable(self.check_input):
             raise TypeError("Input check must be callable")
-        object.__setattr__(self, "techniques", tuple(self.techniques))
-        if isinstance(self.supporting_domains, str):
-            raise ValueError("Supporting domains must be a sequence of names")
-        object.__setattr__(self, "supporting_domains", tuple(self.supporting_domains))
-        domains = {item.domain for item in self.techniques}
-        if domains - {self.domain, *self.supporting_domains}:
-            raise ValueError("Technique belongs to another module")
-        if set(self.supporting_domains) - domains:
-            raise ValueError("Unknown supporting domain")
-        if len({_normalized(item.term) for item in self.techniques}) != len(self.techniques):
-            raise ValueError("Duplicate module technique")
+        profile = PromptProfile(self.domain, self.techniques, self.supporting_domains)
+        object.__setattr__(self, "techniques", profile.techniques)
+        object.__setattr__(self, "supporting_domains", profile.supporting_domains)
 
 
 @dataclass(frozen=True)
