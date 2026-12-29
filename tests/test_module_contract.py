@@ -82,6 +82,9 @@ class CaptureTests(unittest.TestCase):
             **row, "raw_capture_id": capture["source_capture_id"], "source_id": capture["source_id"],
             "subject": row["symbol"], "quality": row["quality_status"], "metadata": capture,
             "evidence_id": "e1", "collected_at": capture["captured_at"],
+            "license_policy": capture.get("license_policy", "unknown"),
+            "revision": row.get("revision", "original"), "citation_anchor": row.get("citation_anchor", ""),
+            "currency": row.get("currency", ""), "unit": row.get("unit", ""),
         })
 
     def convert(self):

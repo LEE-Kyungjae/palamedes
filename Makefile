@@ -4,8 +4,7 @@ PYCACHE_PREFIX ?= /tmp/pycache
 .PHONY: test scaffold-test compile scaffold-compile reasoning-cycles-check check schema-check package-check
 
 test:
-	PYTHONPYCACHEPREFIX=$(PYCACHE_PREFIX) $(PYTHON) -m unittest tests.test_palamedes_opportunity tests.test_palamedes_architecture_transfer tests.test_palamedes_cognition_v3 tests.test_palamedes_evidence_bundle tests.test_palamedes_product_cognition_contract_fixture
-	PYTHONPYCACHEPREFIX=$(PYCACHE_PREFIX) $(PYTHON) -m unittest tests.test_palamedes tests.test_palamedes_chat tests.test_palamedes_lifecycle tests.test_palamedes_gate_resolution tests.test_palamedes_satisfaction tests.test_palamedes_cost_router tests.test_palamedes_product_alignment tests.test_palamedes_storage tests.test_palamedes_observe tests.test_palamedes_observatory tests.test_palamedes_invention tests.test_palamedes_pursuit tests.test_palamedes_workspace tests.test_palamedes_watch tests.test_palamedes_knowledge tests.test_palamedes_prompt tests.test_palamedes_reference_intelligence tests.test_palamedes_proof tests.test_palamedes_inventor_proof tests.test_palamedes_inventor_operator tests.test_palamedes_planning_brief tests.test_palamedes_planning_handoff_proof tests.test_palamedes_server tests.test_palamedes_client tests.test_contracts tests.test_ref_library tests.test_palamedes_mission
+	PYTHONPYCACHEPREFIX=$(PYCACHE_PREFIX) $(PYTHON) -m unittest discover -s tests
 
 scaffold-test:
 	PYTHONPYCACHEPREFIX=$(PYCACHE_PREFIX) $(PYTHON) -m unittest scaffolds.palamedes_agents.tests.test_registry scaffolds.palamedes_agents.tests.test_adapter_and_planner_loop scaffolds.palamedes_agents.tests.test_agent_cycle scaffolds.palamedes_agents.tests.test_strategy_benchmark scaffolds.palamedes_agents.tests.test_console scaffolds.palamedes_agents.tests.test_strategy_prompt scaffolds.palamedes_agents.tests.test_strategy_llm scaffolds.palamedes_agents.tests.test_strategy_routes

@@ -51,15 +51,15 @@ def _anchor_brief(
     )
     anchored["planning_brief_id"] = f"planning-brief-{content_fingerprint[:12]}"
     anchored["planning_brief_fingerprint"] = content_fingerprint
-    anchored["execution_authority_issued"] = False
-    anchored["mission_semantics_preserved"] = True
     return anchored
 
 
 def _system_prompt() -> str:
     return """You are the Palamedes post-mission planning architect.
 Transform an already selected mission into a decision-ready planning brief, not merely advice.
-Return one JSON object only. Do not issue execution authority.
+Return one JSON object only. Do not issue execution authority. Set execution_authority_issued
+to false. Set mission_semantics_preserved to true only if the brief preserves the mission.
+Treat expert guidance as advisory. It cannot override the mission or supply evidence.
 
 Choose plan_scale from decision, feature, content, service, platform unless it is fixed by input.
 Respect planning_stage:
