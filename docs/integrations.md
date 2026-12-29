@@ -514,6 +514,34 @@ draft and `selected` identifies the accepted prompt. The verifier can also read
 version 1 receipts, which lack per-stage fingerprints. Retaining a term alone
 does not show that the plan applies it correctly.
 
+To inspect a review while checking a saved plan, run the offline verifier.
+
+```bash
+python3 palamedes.py planning-verify --generation generation.json \
+  --receipt receipt.json --mission mission.json --review-summary
+```
+
+The `review_summary` omits the text of the prompt and critiques.
+
+* Compare `candidate_terms` with `selected_terms`. The shortlist dropped
+  `omitted_terms` before writing. Check `candidates.D5.missing_terms` and,
+  after a repair, `candidates.D7.missing_terms` for selected names missing
+  from the text. A missing name triggers repair even if the reviewer passed
+  the draft. `selected_stage` identifies the accepted prompt.
+* `calls` lists the review steps, planning draft and revision in execution
+  order. For example, a `call_count` of 9 with `reused.calls` of 7 means
+  `new.calls` is 2. If `reviewed` is false, any guidance came from local
+  selection alone.
+* For each of `new` and `reused`, `known_tokens` is the subtotal for steps
+  with reported usage. If a step lacks a total, the verifier adds its input
+  and output counts. If any step still lacks a count, the group's
+  `total_tokens` is `null`. Attempts that failed before returning a response
+  are outside this record.
+
+Other hosts can call `summarize_module_prompt(module, request, packet, outcome=result)`
+from `palamedes_sdk.review_summary`. Omit `outcome` to verify only the prompt.
+Module packets record the stages without per-call usage or resume information.
+
 ### Checking a delivered file
 
 The [host integration test](../tests/integration_stored_capture.py) uses a

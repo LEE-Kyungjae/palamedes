@@ -487,6 +487,31 @@ if packet is not None:
 버전 1 기록도 읽을 수 있지만 단계별 지문은 없습니다. 원어가 남아 있는지만으로는
 기획안이 해당 기법을 올바르게 적용했는지 판단할 수 없습니다.
 
+기획 입력을 다시 검증하면서 검토 과정을 보려면 다음처럼 실행하세요.
+
+```bash
+python3 palamedes.py planning-verify --generation generation.json \
+  --receipt receipt.json --mission mission.json --review-summary
+```
+
+`review_summary`에는 최종 프롬프트와 평가 의견의 원문을 담지 않습니다.
+
+* `candidate_terms`는 처음 찾은 기법, `selected_terms`는 지시문에 남긴 기법입니다.
+  `omitted_terms`는 선별에서 뺀 기법입니다. 후보를 작성하다 빠뜨린 원어는
+  `candidates.D5.missing_terms`와 수정한 경우 `candidates.D7.missing_terms`에서 보세요.
+  평가가 통과해도 원어가 빠지면 수정을 거칩니다. `selected_stage`는 채택한 단계입니다.
+* `calls`는 검토부터 기획 초안과 수정까지 실행 순서대로 표시합니다. 예를 들어
+  `call_count`가 9이고 `reused.calls`가 7이면 이번에 호출한 횟수는 `new.calls`의 2입니다.
+  `reviewed`가 거짓이면 기법을 로컬에서 골랐더라도 모델 검토를 거치지 않았습니다.
+* `new`와 `reused`의 `known_tokens`는 사용량을 확인한 단계의 소계입니다. 합계가
+  없으면 입력과 출력 토큰을 더합니다. 한 단계라도 계산할 수 없으면 해당 그룹의
+  `total_tokens`는 `null`입니다. 응답 없이 중단한 시도의 사용량은 확인할 수 없습니다.
+
+다른 모듈에서는 `palamedes_sdk.review_summary`의
+`summarize_module_prompt(module, request, packet, outcome=result)`로 검토와 실행 결과의
+연결을 확인하세요. `outcome`을 생략하면 프롬프트만 검증합니다. 모듈의 검토 기록에는
+호출별 사용량과 재개 여부가 없어 검토 단계만 표시합니다.
+
 ### 전달된 원본 파일 확인
 
 [호스트 연동 검사](../tests/integration_stored_capture.py)는 임시 폴더에 합성 자료를
