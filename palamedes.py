@@ -3808,6 +3808,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--agent-role", type=str, default="strategist")
     s.set_defaults(func=cmd_chat)
 
+    s = sub.add_parser("planning-verify", help="Recheck a planning result and receipt chain offline.")
+    s.add_argument("--generation", required=True, help="Saved planning generation JSON.")
+    s.add_argument("--receipt", required=True, help="JSON summary printed by planning-brief.")
+    s.add_argument("--mission", help="Check the original mission record too.")
+    s.set_defaults(func=cmd_planning_verify)
+
     s = sub.add_parser(
         "planning-brief",
         help="Expand a selected mission into a validated scale-adaptive planning brief.",
@@ -3822,6 +3828,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--expert-domain", action="append", default=[],
                    help="Include another technique domain, such as collection or quant. Repeat for more.")
     s.add_argument("--expert-catalog", help="Read additional techniques from an expert-terminology TSV.")
+    s.add_argument("--evidence", help="Local module outcome with a verified observation and parent receipts.")
     s.add_argument("--max-calls", type=int, help="Limit model calls across refinement and both planning steps.")
     s.add_argument("--provider", choices=available_providers, default="codex")
     s.add_argument("--model", default="")
@@ -4150,6 +4157,12 @@ def cmd_chat(args: argparse.Namespace) -> None:
     from palamedes_chat import cmd_chat as run_chat_command
 
     run_chat_command(args, sys.modules[__name__])
+
+
+def cmd_planning_verify(args: argparse.Namespace) -> None:
+    from palamedes_planning_brief import cmd_planning_verify as verify
+
+    verify(args)
 
 
 def cmd_planning_brief(args: argparse.Namespace) -> None:

@@ -4,6 +4,7 @@ From the Palamedes checkout, use Python 3.11+ with the investment dependencies:
 PYTHONPATH=.:../dataground/api/app/services:../laplaces-demon/src python tests/integration_capture.py
 """
 
+import json
 import unittest
 
 from capture_evidence_verifier import verify_capture_artifact_link
@@ -11,6 +12,9 @@ from investment_intelligence.adapters.dataground import DataGroundEvidenceAdapte
 from provenance import apply_standard_provenance
 
 import test_module_contract
+from palamedes_observe import fingerprint
+from palamedes_planning_brief import generate_planning_brief, verify_planning_generation
+from test_expert_prompt import RecordingProvider
 from test_module_boundaries import SourceLinkCases
 
 
@@ -33,6 +37,29 @@ class HostAdapterTests(SourceLinkCases, test_module_contract.CaptureTests):
         self.assertEqual(outcome.output["raw_capture_id"], self.row["_source_capture_id"])
         self.assertEqual(outcome.output["metadata"]["adapter_version"], "dataground-source-capture/1")
         self.assertFalse(outcome.receipt["execution_authority_issued"])
+
+        mission = {"mission": "Choose a review gate for the inventory series."}
+        provider = RecordingProvider([])
+        observation = outcome.checked_observation()
+        provider.payloads[1]["knowledge_ledger"][0].update(
+            status="observed", statement=self.row["claim"], evidence_ids=[outcome.output["evidence_id"]])
+        generation = generate_planning_brief(mission, provider, planning_stage="direction",
+                                             evidence=outcome, record=self.records.append)
+        self.assertFalse(generation["draft_validation"]["valid"])
+        self.assertTrue(generation["final_validation"]["valid"])
+        self.assertEqual(provider.inputs[1]["deterministic_validation_errors"],
+                         generation["draft_validation"]["errors"])
+        for payload in provider.inputs:
+            self.assertEqual(payload["source_observation"], observation)
+            self.assertNotIn(self.artifact["storage_uri"], json.dumps(payload))
+        generation, chain = json.loads(json.dumps([generation, self.records]))
+        tip = fingerprint(chain[-1])
+        report = verify_planning_generation(generation, chain[-1], tip, parents=chain[:-1],
+                                            mission_record=mission)
+        self.assertEqual(report["domains"], ["collection", "quant", "planning"])
+        chain[0]["evidence_ids"][0] = "other"
+        with self.assertRaisesRegex(ValueError, "chain"):
+            verify_planning_generation(generation, chain[-1], tip, parents=chain[:-1])
 
 
 if __name__ == "__main__":

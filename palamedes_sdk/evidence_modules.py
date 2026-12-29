@@ -143,7 +143,8 @@ def quant_module(from_capture):
             raise ValueError("Evidence unavailable at decision cutoff")
         return (_text(evidence, "evidence_id"), evidence["raw_capture_id"])
 
-    return Module("quant", "1", QUANT, execute, verify, upstream_domain="collection")
+    return Module("quant", "1", QUANT, execute, verify, upstream_domain="collection",
+                  observation_fields=("evidence_id", "claim"))
 
 
 def capture_to_quant(capture, artifact, row, *, cutoff, verify_link, from_capture, record):

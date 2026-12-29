@@ -18,6 +18,7 @@ from palamedes_sdk.expert_domains import PLANNING
 from palamedes_sdk.expert_prompt import expert_prompt, load_techniques, refine_prompt
 from test_expert_prompt import RecordingProvider
 from test_palamedes_planning_brief import direction_brief
+from test_planning_evidence import cite, local_observation
 
 
 CLI = Path(__file__).resolve().parents[1] / "palamedes.py"
@@ -96,6 +97,66 @@ class ExpertCliTests(unittest.TestCase):
             self.assertEqual(payload["expert_prompt"], output["expert_prompt"])
             self.assertNotIn("private reference", str(payload))
         self.assertEqual(summary["call_count"], len(self.calls))
+
+    def verify_saved(self, summary, *, success=True):
+        path = self.root / "receipt.json"
+        path.write_text(json.dumps(summary), encoding="utf-8")
+        response = subprocess.run(
+            [sys.executable, "-B", str(CLI), "planning-verify", "--generation", str(self.output),
+             "--receipt", str(path), "--mission", str(self.mission)],
+            cwd=self.root, capture_output=True, timeout=20, text=True,
+        )
+        if success:
+            self.assertEqual(response.returncode, 0, response.stderr)
+            return json.loads(response.stdout)
+        self.assertNotEqual(response.returncode, 0)
+        self.assertNotIn("Traceback", response.stderr)
+        return response.stderr
+
+    def test_verified_input_and_offline_replay(self):
+        evidence = self.root / "source.json"
+        source = local_observation()
+        evidence.write_text(json.dumps(vars(source)), encoding="utf-8")
+        cite(self.responses[1], source.checked_observation())
+        summary = self.cli("--evidence", str(evidence), "--expert-domain", "quant")
+        self.assertEqual(summary["parents"], [source.receipt])
+        report = self.verify_saved(summary)
+        self.assertTrue(report["mission_checked"])
+        self.assertEqual(report["domains"], ["inventory", "planning"])
+        self.assertNotIn("private-path", str([self.calls, report, summary]))
+        self.assertIn("chain", self.verify_saved(dict(summary, parents=[]), success=False))
+        self.assertIn("ID mismatch", self.verify_saved(dict(summary, receipt_id="wrong"), success=False))
+        output = json.loads(self.output.read_text(encoding="utf-8"))
+        output["planning_brief"]["outcome"] = "modified"
+        self.output.write_text(json.dumps(output), encoding="utf-8")
+        self.assertIn("upstream", self.verify_saved(summary, success=False))
+        self.assertEqual(len(self.calls), 2)
+
+    def test_missing_or_altered_observation_stops_before_provider(self):
+        evidence = self.root / "source.json"
+        source = local_observation()
+        source.output["note"] = "edited"
+        for value in (vars(source), {}, {"parents": "invalid"}, []):
+            with self.subTest(value=value):
+                evidence.write_text(json.dumps(value), encoding="utf-8")
+                self.cli("--evidence", str(evidence), success=False)
+                self.assertFalse(self.output.exists())
+                self.assertFalse(self.calls)
+
+    def test_unverified_revision_is_never_published(self):
+        evidence = self.root / "source.json"
+        evidence.write_text(json.dumps(vars(local_observation())), encoding="utf-8")
+        error = self.cli("--evidence", str(evidence), success=False)
+        self.assertIn("knowledge_ledger", error)
+        self.assertEqual(len(self.calls), 2)
+        self.assertFalse(self.output.exists())
+
+    def test_replay_without_parent_uses_no_extra_calls(self):
+        summary = self.cli("--expert-depth", "0")
+        self.assertEqual(self.verify_saved(summary)["domains"], ["planning"])
+        self.mission.write_text(json.dumps({"mission": "changed"}), encoding="utf-8")
+        self.assertIn("Mission record mismatch", self.verify_saved(summary, success=False))
+        self.assertEqual(len(self.calls), 2)
 
     def test_default_does_not_load_other_domains(self):
         self.cli("--expert-catalog", str(self.table))

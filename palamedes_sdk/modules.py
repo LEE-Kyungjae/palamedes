@@ -36,6 +36,41 @@ def _ids(values):
     return bool(values) and all(isinstance(key, str) and key.strip() for key in values)
 
 
+def _observation(output, fields, evidence_ids):
+    if (not isinstance(fields, (list, tuple)) or len(fields) != 2
+            or not _ids(fields) or fields[0] == fields[1]):
+        raise ValueError("Expected distinct observation ID and statement fields")
+    identity, statement = (output.get(key) for key in fields)
+    if not _ids((identity, statement)) or identity not in evidence_ids:
+        raise ValueError("Observation must cite a verified identifier and a statement")
+    return {"evidence_id": identity, "statement": statement}
+
+
+def _verified(receipt):
+    return (isinstance(receipt, dict) and receipt.get("contract") == CONTRACT
+            and receipt.get("status") == "verified"
+            and receipt.get("execution_authority_issued") is False
+            and "parent_id" in receipt
+            and (receipt["parent_id"] is None or _ids((receipt["parent_id"],)))
+            and _ids(tuple(receipt.get(key) for key in (
+                "domain", "version", "input_id", "request_id", "guidance_id", "output_id")))
+            and isinstance(receipt.get("evidence_ids"), list) and _ids(receipt["evidence_ids"]))
+
+
+def verify_receipt_chain(receipts, receipt_id: str) -> None:
+    """Check a root-to-leaf sequence against its recorded tip. No host code is run."""
+    if not isinstance(receipts, (list, tuple)) or not receipts:
+        raise ValueError("Expected a receipt chain")
+    previous = None
+    for receipt in receipts:
+        _check_data(receipt)
+        if not _verified(receipt) or receipt["parent_id"] != previous:
+            raise ValueError("Invalid or incomplete receipt chain")
+        previous = fingerprint(receipt)
+    if receipt_id != previous:
+        raise ValueError("Receipt ID mismatch")
+
+
 @dataclass(frozen=True)
 class Module:
     domain: str
@@ -45,12 +80,21 @@ class Module:
     verify: Callable[[dict, dict], tuple[str, ...]]
     upstream_domain: Optional[str] = None
     supporting_domains: tuple[str, ...] = ()
+    observation_fields: Optional[tuple[str, str]] = None
+    consumes_observation: bool = False
 
     def __post_init__(self):
         if not _ids((self.domain, self.version)):
             raise ValueError("A module requires a domain and version")
         if self.upstream_domain is not None and not _ids((self.upstream_domain,)):
             raise ValueError("Invalid upstream domain")
+        if self.observation_fields is not None:
+            fields = self.observation_fields
+            if (not isinstance(fields, tuple) or len(fields) != 2
+                    or not _ids(fields) or fields[0] == fields[1]):
+                raise ValueError("Invalid observation fields")
+        if type(self.consumes_observation) is not bool:
+            raise ValueError("Expected a boolean observation policy")
         if not callable(self.execute) or not callable(self.verify):
             raise TypeError("Module requires execution and verification callbacks")
         object.__setattr__(self, "techniques", tuple(self.techniques))
@@ -77,19 +121,22 @@ class Outcome:
         receipt, output = deepcopy(self.receipt), deepcopy(self.output)
         _check_data(receipt)
         _check_data(output)
-        if (not isinstance(receipt, dict) or not isinstance(output, dict) or not output
-                or receipt.get("contract") != CONTRACT
-                or receipt.get("status") != "verified"
-                or receipt.get("execution_authority_issued") is not False
+        if (not _verified(receipt) or not isinstance(output, dict) or not output
                 or output.get("execution_authority_issued", False) is not False
-                or not _ids((receipt.get("domain"), receipt.get("version")))
                 or (domain is not None and receipt["domain"] != domain)
-                or not isinstance(receipt.get("evidence_ids"), list)
-                or not _ids(receipt["evidence_ids"])
                 or self.receipt_id != fingerprint(receipt)
                 or receipt.get("output_id") != fingerprint(output)):
             raise ValueError("Invalid upstream outcome")
         return output
+
+    def checked_observation(self, domain: Optional[str] = None) -> dict:
+        """Expose only the two fields the producing module approved for citation."""
+        output = self.checked_output(domain)
+        observation = _observation(output, self.receipt.get("observation_fields"),
+                                   self.receipt["evidence_ids"])
+        if self.receipt.get("observation_id") != fingerprint(observation):
+            raise ValueError("Observation fingerprint mismatch")
+        return observation
 
 
 def run_module(module: Module, request: str, inputs: dict, *,
@@ -109,12 +156,15 @@ def run_module(module: Module, request: str, inputs: dict, *,
         receipt["request_id"] = fingerprint(request)
         if "upstream" in inputs:
             raise ValueError("Reserved upstream input")
-        if module.upstream_domain and parent is None:
+        if (module.upstream_domain or module.consumes_observation) and parent is None:
             raise ValueError("Required upstream module missing")
         snapshot = deepcopy(inputs)
         _check_data(snapshot)
         if parent is not None:
-            snapshot["upstream"] = parent.checked_output(module.upstream_domain)
+            if not isinstance(parent, Outcome):
+                raise ValueError("Expected an upstream outcome")
+            consume = parent.checked_observation if module.consumes_observation else parent.checked_output
+            snapshot["upstream"] = consume(module.upstream_domain)
             receipt["parent_id"] = parent.receipt_id
         receipt["input_id"] = fingerprint(snapshot)
         guidance = expert_prompt(request, module.domain, module.techniques, enabled=enabled,
@@ -131,6 +181,10 @@ def run_module(module: Module, request: str, inputs: dict, *,
         evidence = module.verify(snapshot, deepcopy(output))
         if not isinstance(evidence, tuple) or not _ids(evidence):
             raise ValueError("Verification requires evidence identifiers")
+        if module.observation_fields is not None:
+            observation = _observation(output, module.observation_fields, evidence)
+            receipt.update(observation_fields=list(module.observation_fields),
+                           observation_id=fingerprint(observation))
         receipt.update(status="verified", output_id=fingerprint(output), evidence_ids=list(evidence))
     except Exception as exc:
         # Provider errors may include access details or request content.
