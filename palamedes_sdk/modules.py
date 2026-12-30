@@ -149,10 +149,11 @@ def verify_receipt_chain(receipts, receipt_id: str) -> None:
 
 @dataclass(frozen=True)
 class SourcePolicy:
-    """Allowed producer versions and domains that must contribute direct evidence."""
+    """Allowed direct producers, required domains and checks each of their receipts must record."""
 
     allowed: tuple[tuple[str, str], ...]
     required_domains: tuple[str, ...] = ()
+    required_checks: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self):
         if (not isinstance(self.allowed, tuple) or not self.allowed
@@ -165,14 +166,27 @@ class SourcePolicy:
                 or any(not isinstance(name, str) or name not in domains for name in self.required_domains)
                 or len(set(self.required_domains)) != len(self.required_domains)):
             raise ValueError("Required source domains must be distinct and have an allowed version")
+        if (not isinstance(self.required_checks, tuple)
+                or any(not isinstance(pair, tuple) or len(pair) != 2
+                       or not isinstance(pair[0], str) or pair[0] not in domains or not _check_names((pair[1],))
+                       for pair in self.required_checks)
+                or len(set(self.required_checks)) != len(self.required_checks)):
+            raise ValueError("Expected distinct input checks for allowed source domains")
+
+    def _required_domains(self):
+        return set(self.required_domains).union(domain for domain, _ in self.required_checks)
 
     @property
     def policy_id(self) -> str:
-        """Preserve existing preview IDs for policies that only restrict versions."""
+        """Keep existing preview IDs unless the host also requires recorded checks."""
         allowed = sorted(self.allowed)
-        if not self.required_domains:
+        required = sorted(self._required_domains())
+        if not required:
             return fingerprint(allowed)
-        return fingerprint({"allowed": allowed, "required_domains": sorted(self.required_domains)})
+        policy = {"allowed": allowed, "required_domains": required}
+        if self.required_checks:
+            policy["required_checks"] = sorted(self.required_checks)
+        return fingerprint(policy)
 
     def require(self, receipts: tuple[dict, ...]) -> None:
         """Check producer labels on already verified receipts. Never infer version ordering."""
@@ -181,9 +195,17 @@ class SourcePolicy:
         if any(not isinstance(r, dict) or (r.get("domain"), r.get("version")) not in self.allowed
                for r in receipts):
             raise ValueError("Unsupported upstream module or version")
-        missing = set(self.required_domains).difference(r["domain"] for r in receipts)
+        missing = self._required_domains().difference(r["domain"] for r in receipts)
         if missing:
             raise ValueError("Missing required direct evidence from " + ", ".join(sorted(missing)))
+        # Another citation or an ancestor cannot supply a missing check.
+        for domain, name in self.required_checks:
+            for receipt in receipts:
+                if receipt["domain"] != domain:
+                    continue
+                checks = receipt.get("input_checks")
+                if not isinstance(checks, list) or not _check_names(checks) or name not in checks:
+                    raise ValueError(f"Missing required input check {name} for {domain}")
 
 
 @dataclass(frozen=True)

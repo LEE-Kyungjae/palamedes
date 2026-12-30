@@ -285,6 +285,38 @@ The built-in Quant converter accepts collection version 1. Comparisons check
 the recorded input checks against Quant version 2 for rows or version 3 for
 verified stored files. Replay does not reopen those files.
 
+### Requiring a check on every cited row
+
+Quant 3 can verify a stored file without checking a JSON row. To require a
+comparison of the registered fields at the recorded row index, preview the
+observation with both options below.
+
+```sh
+python3 palamedes.py prompt-preview --mission mission.json --evidence row.json \
+  --evidence-from quant 3 \
+  --require-evidence-check quant registered_fields_at_stored_record_index
+```
+
+Pass both options to `planning-brief` and `planning-verify` as well. The policy
+requires at least one direct Quant 3 observation. Every cited Quant receipt
+must list this check in `input_checks`. A file integrity check alone fails.
+Checks on another row or an earlier collection receipt cannot satisfy the rule.
+
+```python
+from palamedes_sdk.modules import SourcePolicy
+
+policy = SourcePolicy(
+    (("quant", "3"),),
+    required_checks=(("quant", "registered_fields_at_stored_record_index"),),
+)
+```
+
+Repeat the option for each distinct domain and check pair. Each domain needs
+an allowed version in `--evidence-from`. Adding or removing a check changes
+the policy ID, so generate a fresh preview. Policies without required checks
+retain their existing IDs. Replay checks the saved receipts. To verify the
+file as it exists today, run the check again at the source.
+
 ### Replaying planning inputs and host decisions
 
 If planning used a context file, supply the same file during verification.

@@ -767,8 +767,8 @@ def cmd_prompt_preview(args: Any) -> None:
         raise ValueError("Provider options require a planning review checkpoint")
     bind = getattr(args, "bind_inputs", False) or any(
         getattr(args, key, None) is not None for key in
-        ("evidence", "evidence_from", "require_evidence_domain", "context_file", "plan_scale", "planning_stage",
-         "expect_context_binding", "plan_file")
+        ("evidence", "evidence_from", "require_evidence_domain", "require_evidence_check", "context_file",
+         "plan_scale", "planning_stage", "expect_context_binding", "plan_file")
     )
     if args.module == "planning":
         mission, options, _ = _planning_command(args)
@@ -797,11 +797,15 @@ def cmd_prompt_preview(args: Any) -> None:
 def _source_policy(args) -> Optional[SourcePolicy]:
     pairs = getattr(args, "evidence_from", None)
     required = getattr(args, "require_evidence_domain", None)
+    checks = getattr(args, "require_evidence_check", None)
     if pairs is None:
         if required is not None:
             raise ValueError("--require-evidence-domain needs allowed versions from --evidence-from")
+        if checks is not None:
+            raise ValueError("--require-evidence-check needs allowed versions from --evidence-from")
         return None
-    return SourcePolicy(tuple(tuple(pair) for pair in pairs), required_domains=tuple(required or ()))
+    return SourcePolicy(tuple(tuple(pair) for pair in pairs), required_domains=tuple(required or ()),
+                        required_checks=tuple(tuple(pair) for pair in checks or ()))
 
 
 def cmd_planning_verify(args: Any) -> None:
@@ -858,6 +862,11 @@ def _planning_command(args):
     evidence, parents = None, []
     if getattr(args, "evidence", None):
         evidence, parents = _read_evidence(args.evidence)
+    policy = _source_policy(args)
+    if policy is not None:
+        # Reject incompatible evidence before provider setup, including on preview resume.
+        direct = evidence.observations if isinstance(evidence, ObservationSet) else (evidence,)
+        policy.require(tuple(item.receipt for item in direct if item is not None))
     context = ""
     if getattr(args, "context_file", None):
         try:
@@ -876,7 +885,7 @@ def _planning_command(args):
         expert_diagnostic=getattr(args, "expert_diagnostic", False), techniques=techniques,
         expert_full=getattr(args, "expert_full", False),
         supporting_domains=domains, max_calls=getattr(args, "max_calls", None),
-        evidence=evidence, source_policy=_source_policy(args),
+        evidence=evidence, source_policy=policy,
         expected_context_binding=expected,
     )
     return mission, options, parents
@@ -906,11 +915,6 @@ def cmd_planning_brief(args: Any) -> None:
                 raise ValueError("Review checkpoint differs from the expected preview")
         else:
             _require_preview(saved, preview)
-    elif policy is not None:
-        # Reject incompatible files before constructing the configured provider.
-        evidence = options["evidence"]
-        direct = evidence.observations if isinstance(evidence, ObservationSet) else (evidence,)
-        policy.require(tuple(item.receipt for item in direct if item is not None))
     budget = getattr(args, "attempt_budget", None)
     attempts = open_attempt_budget(budget) if budget is not None else nullcontext()
     with attempts as reserve:
