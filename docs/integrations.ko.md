@@ -800,6 +800,18 @@ python3 palamedes.py planning-verify --generation generation.json \
   없으면 입력과 출력 토큰을 더합니다. 한 단계라도 계산할 수 없으면 해당 그룹의
   `total_tokens`는 `null`입니다. 응답 없이 중단한 시도의 사용량은 확인할 수 없습니다.
 
+기획 결과와 검토 중단점에 저장하는 사용량은 `input_tokens`, `output_tokens`,
+`cached_input_tokens`, `total_tokens` 네 항목입니다. 0을 포함한 음이 아닌 정수만
+인정합니다. 입력과 출력은 각각 `prompt_tokens`와 `completion_tokens`로도 받을 수
+있습니다. 공급자가 보고한 합계를 우선하고, 합계가 빠진 경우에만 입력과 출력을
+더합니다. 캐시 적중분은 다시 더하지 않습니다. 재개할 때는 먼저 원본의 지문을
+확인한 뒤 새 기록에서만 사용량의 부가 필드를 뺍니다. 기존 파일과 응답 본문에는
+민감한 정보가 남아 있을 수 있으므로 비공개로 보관하세요.
+
+`watch`는 각 호출에서 확인한 수량만 누적합니다. 합계를 알 수 없는 호출이
+있으면 그 횟수를 `execution.incomplete_token_calls`에 기록하고 해당 실행의
+`execution.token_usage.total_tokens`를 생략합니다.
+
 다른 모듈에서는 `palamedes_sdk.review_summary`의
 `summarize_module_prompt(module, request, packet, outcome=result)`로 검토와 실행 결과의
 연결을 확인하세요. `outcome`을 생략하면 프롬프트만 검증합니다. 모듈의 검토 기록에는

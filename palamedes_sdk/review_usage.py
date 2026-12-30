@@ -5,7 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 import re
-from typing import Callable, Optional, Union
+from typing import Callable, Mapping, Optional, Union
 from uuid import uuid4
 
 from palamedes_observe import fingerprint
@@ -25,7 +25,7 @@ class ReviewResponse:
     """Return a stage response and optional provider counts in separate fields."""
 
     output: dict
-    usage: Optional[dict] = None
+    usage: Optional[Mapping[str, object]] = None
 
 
 @dataclass(frozen=True, repr=False)
@@ -106,8 +106,7 @@ def prepare_metered_review(
         result = invoke(stage, inputs)
         total = None
         if isinstance(result, ReviewResponse):
-            if isinstance(result.usage, dict):
-                total = normalize_token_usage(result.usage).get("total_tokens")
+            total = normalize_token_usage(result.usage).get("total_tokens")
             result = result.output
         rows.append(dict(stage=stage, invocation_id=uuid4().hex, total_tokens=total))
         return result

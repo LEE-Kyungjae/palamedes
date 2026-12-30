@@ -1,10 +1,13 @@
 """Provider-independent token counts shared by chat, Planning and host reviews."""
 
-from typing import Any, Dict
+from collections.abc import Mapping
+from typing import Dict
 
 
-def normalize_token_usage(usage: Dict[str, Any]) -> Dict[str, int]:
+def normalize_token_usage(usage: object) -> Dict[str, int]:
     """Keep known nonnegative integer counts. Derive a total only from both sides."""
+    if not isinstance(usage, Mapping):
+        return {}
     aliases = {
         "input_tokens": ("input_tokens", "prompt_tokens"),
         "output_tokens": ("output_tokens", "completion_tokens"),
@@ -16,7 +19,7 @@ def normalize_token_usage(usage: Dict[str, Any]) -> Dict[str, int]:
         for candidate in candidates:
             value = usage.get(candidate)
             if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
-                normalized[target] = value
+                normalized[target] = int(value)
                 break
     if "total_tokens" not in normalized and {
         "input_tokens",

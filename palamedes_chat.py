@@ -189,7 +189,7 @@ def _open(request: urllib.request.Request, provider_name: str) -> Any:
         raise RuntimeError(f"{provider_name} connection failed: {exc.reason}") from exc
 
 
-def _normalize_token_usage(usage: Dict[str, Any]) -> Dict[str, int]:
+def _normalize_token_usage(usage: object) -> Dict[str, int]:
     from palamedes_sdk.token_usage import normalize_token_usage
 
     return normalize_token_usage(usage)
@@ -237,39 +237,39 @@ def _provider_usage_summary(
     provider: Any, role_usage: List[Dict[str, Any]]
 ) -> Dict[str, Any]:
     totals: Dict[str, int] = {}
+    roles = []
     for row in role_usage:
-        for key, value in row.get("usage", {}).items():
+        # Reused records can predate the current count fields. Leave the
+        # saved artifact untouched when building the new summary.
+        counts = _normalize_token_usage(row.get("usage"))
+        role = dict(row, usage=counts)
+        if not counts and role.get("custody") == "provider_reported":
+            role["custody"] = "unmetered"
+        roles.append(role)
+        for key, value in counts.items():
             totals[key] = totals.get(key, 0) + value
     return {
         "provider": provider.provider_name,
         "model": provider.model,
         "provider_execution_identity": _provider_execution_identity(provider),
-        "attempted_calls": len(role_usage),
+        "attempted_calls": len(roles),
         "metered_calls": sum(
-            row.get("custody") == "provider_reported" for row in role_usage
+            row.get("custody") == "provider_reported" for row in roles
         ),
         "unmetered_calls": sum(
-            row.get("custody") == "unmetered" for row in role_usage
+            row.get("custody") == "unmetered" for row in roles
         ),
         "totals": totals,
-        "roles": role_usage,
+        "roles": roles,
     }
 
 
 def _capture_provider_usage(provider: Any, role: str) -> Dict[str, Any]:
-    usage = getattr(provider, "last_usage", None)
+    usage = _normalize_token_usage(getattr(provider, "last_usage", None))
     row = {
         "role": role,
-        "custody": (
-            "provider_reported"
-            if isinstance(usage, dict) and usage
-            else "unmetered"
-        ),
-        "usage": (
-            _normalize_token_usage(usage)
-            if isinstance(usage, dict) and usage
-            else {}
-        ),
+        "custody": "provider_reported" if usage else "unmetered",
+        "usage": usage,
     }
     json_custody = getattr(provider, "last_json_custody", None)
     if isinstance(json_custody, dict):
@@ -627,11 +627,12 @@ class CodexCliChatProvider:
             if event.get("type") == "turn.completed" and isinstance(
                 event.get("usage"), dict
             ):
-                usage = {
-                    key: int(value)
-                    for key, value in event["usage"].items()
-                    if isinstance(value, int) and value >= 0
-                }
+                usage = _normalize_token_usage(event["usage"])
+                # MeteredCodex reports this breakdown separately. It is already
+                # part of output_tokens and never contributes a second time.
+                reasoning = event["usage"].get("reasoning_output_tokens")
+                if type(reasoning) is int and reasoning >= 0:
+                    usage["reasoning_output_tokens"] = reasoning
         if not final_text.strip():
             raise RuntimeError("Codex CLI returned no final agent message")
         self.last_usage = usage
@@ -1282,9 +1283,9 @@ def _role_artifact(
         artifact["started_at"] = started_at
     if duration_ms is not None:
         artifact["duration_ms"] = duration_ms
-    usage = getattr(provider, "last_usage", None)
-    if isinstance(usage, dict) and usage:
-        artifact["provider_usage"] = _normalize_token_usage(usage)
+    usage = _normalize_token_usage(getattr(provider, "last_usage", None))
+    if usage:
+        artifact["provider_usage"] = usage
         artifact["usage_custody"] = "provider_reported"
     else:
         artifact["usage_custody"] = "unmetered"
@@ -1302,7 +1303,7 @@ def _cognition_usage_summary(
             {
                 "role": artifact.get("role", ""),
                 "custody": custody,
-                "usage": dict(usage) if isinstance(usage, dict) else {},
+                "usage": usage,
                 "duration_ms": artifact.get("duration_ms"),
                 "checkpoint_reused": bool(artifact.get("checkpoint_reused", False)),
             }
@@ -1374,6 +1375,8 @@ def _precycle_usage_artifacts(
         normalized_usage = _normalize_token_usage(usage)
         if normalized_usage:
             artifact["provider_usage"] = normalized_usage
+        else:
+            artifact["usage_custody"] = "unmetered"
         if isinstance(row.get("json_custody"), dict):
             artifact["json_custody"] = dict(row["json_custody"])
         artifacts.append(artifact)
@@ -1393,11 +1396,8 @@ def _cycle_budget_spent(cycle: Dict[str, Any]) -> Tuple[int, int]:
     spent_tokens = 0
     for artifact in _cycle_paid_artifacts(cycle):
         spent_calls += 1
-        usage = artifact.get("provider_usage")
-        if isinstance(usage, dict):
-            total = usage.get("total_tokens")
-            if isinstance(total, int) and not isinstance(total, bool):
-                spent_tokens += total
+        usage = _normalize_token_usage(artifact.get("provider_usage"))
+        spent_tokens += usage.get("total_tokens", 0)
     return spent_calls, spent_tokens
 
 

@@ -24,6 +24,7 @@ from palamedes_sdk.expert_domains import (
 from palamedes_sdk.expert_prompt import PromptProfile, applied_guidance, review_shortlist_required
 from palamedes_sdk.expert_prompt import SelectionContext, Technique, refine_prompt, verify_refinement
 from palamedes_sdk.term_matching import DEFAULT_CANDIDATE_LIMIT, validate_candidate_limit
+from palamedes_sdk.token_usage import normalize_token_usage
 from palamedes_sdk.modules import (
     JOIN_CONTRACT, Module, Observation, ObservationSet, Outcome, SourcePolicy,
     prepare_observation_inputs, run_module, verify_parent_observations,
@@ -215,7 +216,9 @@ def _review_resume(saved):
     data = deepcopy(saved)
     if data.pop("checkpoint_id") != _fingerprint(data):
         raise ValueError("Planning checkpoint or usage mismatch")
-    return data["state"], data["usage"]
+    # Older checkpoints may contain provider-specific fields. Verify the
+    # original record before projecting counts into any new checkpoint.
+    return data["state"], [normalize_token_usage(item) for item in data["usage"]]
 
 
 def _review_scope(provider, mission_record, plan_scale, planning_stage, context, upstream, context_binding=None):
@@ -432,7 +435,7 @@ def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, con
             system=_REVIEW_SYSTEM,
             prompt=json.dumps({"stage": stage, **inputs}, ensure_ascii=False),
         )
-        usage.append(dict(getattr(provider, "last_usage", None) or {}))
+        usage.append(normalize_token_usage(getattr(provider, "last_usage", None)))
         return output
 
     refinement = run_prompt_review(
@@ -455,7 +458,7 @@ def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, con
             guidance=guidance, observation=upstream,
         ),
     )
-    usage.append(dict(getattr(provider, "last_usage", None) or {}))
+    usage.append(normalize_token_usage(getattr(provider, "last_usage", None)))
     draft = _anchor_brief(
         draft,
         mission_id=mission_id,
@@ -480,7 +483,7 @@ def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, con
             validation_errors=draft_report["errors"],
         ),
     )
-    usage.append(dict(getattr(provider, "last_usage", None) or {}))
+    usage.append(normalize_token_usage(getattr(provider, "last_usage", None)))
     revised = _anchor_brief(
         revised,
         mission_id=mission_id,
