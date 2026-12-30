@@ -71,6 +71,21 @@ class BatchUsageTests(unittest.TestCase):
                         self.host.a.artifact["storage_uri"], "module_preview_id", "Check Point-in-Time"):
             self.assertNotIn(private, json.dumps(report))
 
+    def test_partial_usage_counts_each_stage_once(self):
+        module, request = self.quant, "Point-in-Time Analysis"
+        provider = StageProvider()
+        reports = iter([{"prompt_tokens": 3}, {"completion_tokens": 4}, {"total_tokens": 7}, None])
+        review = prepare_metered_review(
+            module, request, lambda stage, data: ReviewResponse(provider(stage, data), next(reports)),
+            expected_preview=preview_module_prompt(module, request, depth=2),
+        )
+        batch = self.host.submit_batch(*self.items, collection_review=self.source.review, quant_review=review.review)
+        report = _report(module, review, batch)
+        self.assertEqual((report["submissions"], report["unique_results"], report["new"]["calls"]), (3, 2, 4))
+        self.assertEqual(report["token_bounds"]["new"], dict(lower_bound_tokens=14, partial_calls=2, missing_calls=1))
+        self.assertIsNone(report["new"]["total_tokens"])
+        self.assertNotIn("invocation_id", json.dumps(report))
+
     def test_summary_preserves_unknown_counts_and_receipt_scope(self):
         source = _report(self.collection, self.source, self.batch)
         self.assertEqual(source["new"], dict(calls=4, total_tokens=None, known_tokens=None, unreported_calls=4))

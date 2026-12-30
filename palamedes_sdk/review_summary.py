@@ -7,7 +7,7 @@ from typing import Optional
 
 from .expert_prompt import SelectionContext
 from .expert_review import verify_module_prompt
-from .token_usage import normalize_token_usage
+from .token_usage import normalize_token_usage, summarize_token_usage
 
 
 def _summary(domain, version, candidates, applied, stages, review):
@@ -61,6 +61,44 @@ def _token_counts(totals):
     }
 
 
+def _usage_fields(report):
+    """A total is sufficient unless only one side of the call was reported."""
+    counts = normalize_token_usage(report)
+    total = counts.get("total_tokens")
+    fields = {"total_tokens": total}
+    if total is None:
+        for key in ("input_tokens", "output_tokens"):
+            if key in counts:
+                fields[key] = counts[key]
+    return fields
+
+
+def _has_partial_tokens(row):
+    return "input_tokens" in row or "output_tokens" in row
+
+
+def _token_bounds(rows):
+    counts = summarize_token_usage(rows)
+    partial = sum(_has_partial_tokens(row) for row in rows)
+    return {
+        "lower_bound_tokens": counts["known_tokens"], "partial_calls": partial,
+        "missing_calls": counts["incomplete_token_calls"] - partial,
+    }
+
+
+def _call_summary(stages, reports, reused):
+    # Keep the original subtotals for callers that only count complete calls.
+    rows = [_usage_fields(report) for report in reports]
+    totals = [row["total_tokens"] for row in rows]
+    result = {
+        "calls": [dict(stage=stage, reused=i < reused, total_tokens=totals[i]) for i, stage in enumerate(stages)],
+        "new": _token_counts(totals[reused:]), "reused": _token_counts(totals[:reused]),
+    }
+    if any(map(_has_partial_tokens, rows)):
+        result["token_bounds"] = {"new": _token_bounds(rows[reused:]), "reused": _token_bounds(rows[:reused])}
+    return result
+
+
 def _planning_review_summary(generation, receipt, review):
     """Only called after the planning verifier has checked the result and usage records."""
     applied = generation.get("expert_prompt", {})
@@ -70,12 +108,11 @@ def _planning_review_summary(generation, receipt, review):
         settings = generation["planning_inputs"]
         summary.update(requested_depth=settings["expert_depth"], max_calls=settings["max_calls"])
     names = [*summary["review_stages"], "draft", "revision"]
-    totals = [normalize_token_usage(item).get("total_tokens") for item in generation["provider_usage"]]
+    reports = generation["provider_usage"]
     reused = generation.get("review_resume", {}).get("reused_calls", 0)
-    if len(names) != len(totals):
+    if len(names) != len(reports):
         raise ValueError("Planning usage differs from the reviewed stages")
     return dict(
         summary, stage_fingerprints_checked=bool(stages and "expert_review" in generation),
-        calls=[{"stage": name, "reused": i < reused, "total_tokens": totals[i]} for i, name in enumerate(names)],
-        new=_token_counts(totals[reused:]), reused=_token_counts(totals[:reused]),
+        **_call_summary(names, reports, reused),
     )

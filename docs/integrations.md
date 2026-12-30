@@ -838,11 +838,22 @@ The `review_summary` omits the text of the prompt and critiques.
   order. For example, a `call_count` of 9 with `reused.calls` of 7 means
   `new.calls` is 2. If `reviewed` is false, any guidance came from local
   selection alone.
-* For each of `new` and `reused`, `known_tokens` is the subtotal for steps
-  with reported usage. If a step lacks a total, the verifier adds its input
-  and output counts. If any step still lacks a count, the group's
-  `total_tokens` is `null`. Attempts that failed before returning a response
-  are outside this record.
+* For each of `new` and `reused`, `known_tokens` sums calls with a known total.
+  If the provider omits the total, the verifier adds input and output only
+  when both counts belong to the same call. `unreported_calls` counts calls
+  without a total. Any such call leaves the group's `total_tokens` at `null`.
+  Attempts that failed before returning a response are outside this record.
+* If any call reports only input or only output, `token_bounds.new` and
+  `token_bounds.reused` give a lower bound for each group. `partial_calls`
+  counts calls with one side, and `missing_calls` counts calls with neither
+  side nor a total. Together they account for `unreported_calls`.
+  `lower_bound_tokens` includes the counts from partial reports. It is zero
+  for an empty group and `null` if the group has calls but no known counts.
+
+Suppose four calls report a total of 7, input of 3, output of 4 and no usage,
+respectively. The subtotal in `known_tokens` is 7 and `lower_bound_tokens` is
+14. The group total stays `null` because the input and output came from
+different calls.
 
 Planning results and review checkpoints keep four usage fields at most.
 They accept nonnegative integers, including zero, for `input_tokens`,
@@ -900,6 +911,14 @@ pass it directly as `resume` to both calls and omit `expected_resume_id`.
 `new` and `reused` count validated stage responses. Stages imported from native
 checkpoints and plain responses without usage count as calls with unknown tokens.
 If a batch uses the same review for several rows, count the review once.
+
+The host writes `palamedes-review-usage/2` and
+`palamedes-review-usage-checkpoint/2` for private records containing a
+partial call. That call retains either `input_tokens` or `output_tokens`
+alongside `total_tokens: null`. Records without partial calls retain version 1.
+Earlier records cannot recover discarded counts. Update the SDK before
+reading or resuming version 2 records. The review passed between modules
+excludes the private usage record.
 
 ### Citing a storage reconciliation in a plan
 
