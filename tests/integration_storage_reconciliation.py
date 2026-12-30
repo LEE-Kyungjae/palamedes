@@ -71,7 +71,13 @@ class StorageAssessmentHostTests(unittest.TestCase):
                                        record=receipts.append)
         receipt, = receipts
         verified = verify_planning_generation(plan, receipt, fingerprint(receipt), mission_record=mission,
-                                              parents=evidence.receipts(), source_policy=policy)
+                                              parents=evidence.receipts(), source_policy=policy,
+                                              expected_evidence=ObservationSet.from_dict(evidence.to_dict()))
+        self.assertTrue(verified["evidence_checked"])
+        with self.assertRaisesRegex(ValueError, "evidence differs"):
+            verify_planning_generation(plan, receipt, fingerprint(receipt), mission_record=mission,
+                                       parents=evidence.receipts(), source_policy=policy,
+                                       expected_evidence=ObservationSet((measure, report)))
         self.assertEqual(receipt["parent_ids"], [report.receipt_id, row.receipt_id])
         self.assertEqual(verified["domains"], ["collection", "collection", "quant", "planning"])
         self.assertTrue(verified["source_policy_checked"])

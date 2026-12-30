@@ -92,7 +92,8 @@ class StoredArtifactHostTests(unittest.TestCase):
                                              planning_stage="direction")
         receipt = self.records[-1]
         report = verify_planning_generation(generation, receipt, fingerprint(receipt), parents=self.records[:-1],
-                                            mission_record=mission)
+                                            mission_record=mission, expected_evidence=outcome)
+        self.assertTrue(report["evidence_checked"])
         self.assertEqual(report["domains"], ["collection", "quant", "planning"])
         self.assertEqual(self.calls, ["quant"])
         self.assertEqual(outcome.output["collected_at"], "2026-01-01T05:00:00Z")

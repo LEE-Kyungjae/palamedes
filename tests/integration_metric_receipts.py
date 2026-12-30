@@ -115,8 +115,9 @@ class StoredReceiptHostTests(unittest.TestCase):
         self.assertEqual(receipt["input_id"], preview["input_id"])
         audit = verify_planning_generation(
             plan, receipt, fingerprint(receipt), parents=sources.receipts(), mission_record=mission, context=context,
-            expected_context_binding=binding, source_policy=policy,
+            expected_context_binding=binding, source_policy=policy, expected_evidence=sources,
         )
+        self.assertTrue(audit["evidence_checked"])
         self.assertTrue(audit["inputs_checked"] and audit["context_binding_checked"] and audit["full_reviewed"])
         self.assertFalse(audit["execution_authority_issued"])
         self.assertEqual(audit["selected_stage"], "D7")

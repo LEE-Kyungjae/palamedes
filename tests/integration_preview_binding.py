@@ -120,9 +120,10 @@ class PreviewHostTests(unittest.TestCase):
         self.assertEqual((provider.calls, len(records)), (0, 2))
         result = generate_planning_brief(mission, provider, **planning, expected_preview=preview, record=records.append)
         report = verify_planning_generation(result, records[-1], fingerprint(records[-1]), parents=records[:-1],
-                                            mission_record=mission, **opts, expected_preview=preview)
+                                            mission_record=mission, **opts, expected_preview=preview,
+                                            expected_evidence=Observation.from_dict(packet))
         self.assertEqual(report["domains"], ["collection", "quant", "planning"])
-        self.assertTrue(report["preview_checked"])
+        self.assertTrue(report["preview_checked"] and report["evidence_checked"])
         self.assertEqual((source.link.call_count, source.read.call_count, provider.calls), (1, 1, 2))
         public = str([packet, preview, result, records, report])
         for marker in ("private-marker", host.path.name, "storage_uri", "value_preview", "content_preview"):
