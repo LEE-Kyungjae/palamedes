@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from palamedes_sdk.token_usage import normalize_token_usage
 from palamedes_observe import (
     bind_workspace,
     collect_observation,
@@ -257,17 +258,36 @@ class CountingProvider:
         self.model = getattr(provider, "model", "unknown")
         self.call_count = 0
         self.token_usage: Dict[str, int] = {}
+        self.known_tokens = 0
+        self.incomplete_token_calls = 0
+        self.last_usage: Optional[Dict[str, int]] = None
 
     def stream(self, messages: List[Dict[str, str]]):
         self.call_count += 1
+        self.last_usage = None
+        previous = getattr(self.provider, "last_usage", None)
+        before = normalize_token_usage(previous)
+        completed = False
         try:
             yield from self.provider.stream(messages)
+            completed = True
         finally:
-            usage = getattr(self.provider, "last_usage", None)
-            if isinstance(usage, dict):
-                for key, value in usage.items():
-                    if isinstance(value, int) and value >= 0:
-                        self.token_usage[key] = self.token_usage.get(key, 0) + value
+            report = getattr(self.provider, "last_usage", None)
+            usage = normalize_token_usage(report)
+            if not completed and report is previous and usage == before:
+                # A provider that failed before updating last_usage may still
+                # expose the previous stream's report.
+                usage = {}
+            self.last_usage = usage or None
+            if "total_tokens" in usage:
+                self.known_tokens += usage["total_tokens"]
+            else:
+                self.incomplete_token_calls += 1
+                self.known_tokens += usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
+            for key, value in usage.items():
+                self.token_usage[key] = self.token_usage.get(key, 0) + value
+            if self.incomplete_token_calls:
+                self.token_usage.pop("total_tokens", None)
 
 
 def _validate_partial_output(role: str, output: Dict[str, Any]) -> None:
@@ -542,6 +562,7 @@ def watch_once(
             "mission_draft_issued": False,
         },
     }
+    token_total = 0
     if policy["operation"] == "wait":
         wake["execution"]["status"] = "wait"
     elif not auto_cognition:
@@ -559,25 +580,19 @@ def watch_once(
                 provider=counted_provider,
                 palamedes_module=palamedes_module,
             )
-            wake["execution"]["model_call_count"] = counted_provider.call_count
-            if counted_provider.token_usage:
-                wake["execution"]["token_usage"] = counted_provider.token_usage
         except (OSError, RuntimeError, ValueError) as exc:
             wake["execution"] = {
                 "status": "failed",
                 "failure": str(exc),
-                "model_call_count": counted_provider.call_count,
                 "mission_draft_issued": False,
             }
-            if counted_provider.token_usage:
-                wake["execution"]["token_usage"] = counted_provider.token_usage
+        wake["execution"]["model_call_count"] = counted_provider.call_count
+        if counted_provider.token_usage:
+            wake["execution"]["token_usage"] = counted_provider.token_usage
+        if counted_provider.incomplete_token_calls:
+            wake["execution"]["incomplete_token_calls"] = counted_provider.incomplete_token_calls
+        token_total = counted_provider.known_tokens
     used = int(wake["execution"].get("model_call_count", 0))
-    token_usage = wake["execution"].get("token_usage", {})
-    token_total = sum(
-        value
-        for key, value in token_usage.items()
-        if key != "cached_input_tokens" and isinstance(value, int)
-    )
     wake["budget"]["daily_calls_used_after"] = daily_calls + used
     wake["budget"]["calls_used_after"] = total_calls + used
     path = store.save_wake(wake)

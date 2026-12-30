@@ -844,6 +844,20 @@ The `review_summary` omits the text of the prompt and critiques.
   `total_tokens` is `null`. Attempts that failed before returning a response
   are outside this record.
 
+Planning results and review checkpoints keep four usage fields at most.
+They accept nonnegative integers, including zero, for `input_tokens`,
+`output_tokens`, `cached_input_tokens` and `total_tokens`. Hosts can also use
+`prompt_tokens` for input and `completion_tokens` for output. A reported total
+takes precedence. Otherwise the SDK adds input and output when both are
+available. It never adds cached tokens again. On resume, the SDK verifies the
+original fingerprint before filtering extra usage fields from new records.
+Keep existing files and response text private. They can still contain
+sensitive information.
+
+`watch` accumulates the known counts for each call. If any calls lack a
+complete total, it records their number in `execution.incomplete_token_calls`
+and omits `execution.token_usage.total_tokens` for that run.
+
 Other hosts can call `summarize_module_prompt(module, request, packet, outcome=result)`
 from `palamedes_sdk.review_summary`. Omit `outcome` to verify only the prompt.
 Module packets record the stages without per-call usage or resume information.
