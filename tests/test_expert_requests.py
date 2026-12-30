@@ -31,6 +31,13 @@ class RequestScopeTests(unittest.TestCase):
             "I only need the definition of source capture.", "Please cancel this review of the backtest.",
             "Please stop.", "Stop reviewing source capture.", "Do not enrich the prompt. Analyze data lineage.",
             "Don’t add technical terms. Review the backtest.",
+            "전문용어는 일단 쓰지 말고 수집 체계를 점검해",
+            "전문 용어 자동 적용을 잠시 꺼 줘. 원본수집을 검증해",
+            "전문 용어는 이번엔 자동 적용하지 마. 수집체계를 검증해",
+            "전문 용어는 이번에 빼 주세요. 승인 조건을 검토해",
+            "Do not use any technical terms. Verify the backtest.",
+            "Do not enrich my prompt. Review the decision gate.",
+            "Review the data lineage without adding any technical terminology.",
         ):
             with self.subTest(request=request):
                 mission = selected_mission(mission=request)
@@ -64,6 +71,11 @@ class RequestScopeTests(unittest.TestCase):
             ("Review the backtest without modifying the existing source capture.", "Point-in-Time Analysis"),
             ("Stop reviewing the backtest and check source capture.", "Source Capture"),
             ("Never change or run source capture. Review the backtest.", "Point-in-Time Analysis"),
+            ("백테스트는 이번에 하지 말고 수집체계만 검증해", "Source Capture"),
+            ("백테스트는 일단 하지 마. 원본 수집을 검증해", "Source Capture"),
+            ("데이터 계보와 수집 이력은 일단 빼 줘. 백테스트를 검토해", "Point-in-Time Analysis"),
+            ("원본 수집은 이번만 빼 주세요. 승인 조건을 검토해", "Decision Gate"),
+            ("Leave the backtest alone and review the decision gate.", "Decision Gate"),
         ):
             with self.subTest(request=request):
                 mission = {"mission": request}
@@ -90,6 +102,11 @@ class RequestScopeTests(unittest.TestCase):
             "Stop here if the backtest fails.", "Stop loss rules for the backtest need review.",
             "Do not skip expert terminology for the backtest.", "Don’t stop reviewing the backtest.",
             "What is wrong with the backtest?", "Keep reviewing the backtest.",
+            "전문 용어 자동 적용을 잠시 끄지 말고 백테스트를 검토해",
+            "전문 용어 보강은 이번에 꺼 두지 말고 백테스트를 검증해",
+            "백테스트는 일단 빼지 말고 검토해", "백테스트를 이번에 생략하지 말고 검증해",
+            "Review the backtest alone.", "Don’t leave the backtest alone.", "Leave the backtest running.",
+            "Leave the backtest alone if the job fails.",
         ):
             with self.subTest(request=request):
                 rows = select_techniques(request, BUILTIN_TECHNIQUES)
@@ -102,6 +119,9 @@ class RequestScopeTests(unittest.TestCase):
             (quant_module(forbidden), "Stop reviewing the backtest and check data lineage."),
             (quant_module(forbidden), "전문 용어 추가는 하지 마. 백테스트를 검토해"),
             (collection_module(forbidden), "Don't add technical terms. Analyze data lineage."),
+            (collection_module(forbidden), "원본 수집은 일단 빼 줘. 기능을 구현해"),
+            (quant_module(forbidden), "백테스트는 이번에 하지 말고 수집체계만 검증해"),
+            (quant_module(forbidden), "Leave the backtest alone and review the decision gate."),
         ):
             with self.subTest(request=request):
                 preview = preview_module_prompt(host, request, depth=4, full=True, max_calls=0)
@@ -110,7 +130,8 @@ class RequestScopeTests(unittest.TestCase):
         forbidden.assert_not_called()
 
     def test_constraints_override_positive_fields_without_changing_the_original(self):
-        for rule in ("승인 조건과 가설은 일단 보류해", "Don’t change the decision gate or the hypothesis."):
+        for rule in ("승인 조건과 가설은 일단 보류해", "Don’t change the decision gate or the hypothesis.",
+                     "승인 조건과 가설은 이번에 하지 마", "Do not use any expert terminology."):
             mission = selected_mission(mission="가설과 의사결정을 검토해", constraints=[rule])
             original = deepcopy(mission)
             self.assertEqual(preview_planning_prompt(mission, expert_depth=4)["guidance"], {})
