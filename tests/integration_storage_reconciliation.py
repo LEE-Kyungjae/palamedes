@@ -72,8 +72,18 @@ class StorageAssessmentHostTests(unittest.TestCase):
         receipt, = receipts
         verified = verify_planning_generation(plan, receipt, fingerprint(receipt), mission_record=mission,
                                               parents=evidence.receipts(), source_policy=policy,
-                                              expected_evidence=ObservationSet.from_dict(evidence.to_dict()))
+                                              expected_evidence=ObservationSet.from_dict(evidence.to_dict()),
+                                              include_evidence_summary=True)
         self.assertTrue(verified["evidence_checked"])
+        summary = verified["evidence_summary"]
+        self.assertEqual(summary["ancestor_count"], 1)
+        self.assertEqual(summary["direct_sources"], [
+            dict(domain="collection", version=VERSION, required_checks=[],
+                 input_checks=["storage_reconciliation_counts", "storage_assessment_at_cutoff"]),
+            dict(domain="quant", version="2", input_checks=[], required_checks=[]),
+        ])
+        self.assertNotIn("private-", str(summary))
+        self.assertNotIn(host.artifact["storage_uri"], str(summary))
         with self.assertRaisesRegex(ValueError, "evidence differs"):
             verify_planning_generation(plan, receipt, fingerprint(receipt), mission_record=mission,
                                        parents=evidence.receipts(), source_policy=policy,

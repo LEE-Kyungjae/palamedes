@@ -3918,6 +3918,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--expect-preview", help="Require the bound preview checked when generating this result.")
     s.add_argument("--review-summary", action="store_true",
                    help="List reviewed terms, candidate checks, new and reused calls, and recorded token counts.")
+    s.add_argument("--evidence-summary", action="store_true",
+                   help="List direct evidence in citation order with each producer's recorded and required checks.")
     s.set_defaults(func=cmd_planning_verify)
 
     s = sub.add_parser(

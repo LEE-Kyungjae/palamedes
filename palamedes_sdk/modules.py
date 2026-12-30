@@ -281,15 +281,35 @@ def _direct_parent_receipts(receipts):
     return tuple(by_id[key] for key in _parent_ids(receipts[-1]))
 
 
+def _evidence_summary(direct, ancestor_count, source_policy, supplied):
+    """Describe already verified receipts without including observations or host IDs."""
+    required = source_policy.required_checks if source_policy is not None else ()
+    sources = [{
+        "domain": item["domain"], "version": item["version"],
+        "input_checks": list(item.get("input_checks", ())),
+        "required_checks": sorted(name for domain, name in required if domain == item["domain"]),
+    } for item in direct]
+    return {
+        "contract": "palamedes-evidence-summary/1", "direct_sources": sources,
+        "ancestor_count": ancestor_count, "supplied_evidence_checked": supplied,
+        "source_policy_checked": source_policy is not None, "producer_checks_repeated": False,
+        "execution_authority_issued": False,
+    }
+
+
 def verify_parent_observations(
     receipts, receipt_id: str, observations: list[dict], *, source_policy: Optional[SourcePolicy] = None,
     expected_evidence: Optional[Union[Outcome, Observation, ObservationSet]] = None,
-) -> None:
+    include_evidence_summary: bool = False,
+) -> Optional[dict]:
     """Bind citations to direct parents and optionally compare an independent source copy.
 
     A host may retain a complete local outcome or just the approved observations.
     Check the original projections before trusting their receipt IDs and order.
+    The optional summary lists recorded producer checks in direct citation order.
     """
+    if type(include_evidence_summary) is not bool:
+        raise ValueError("Expected a boolean evidence summary option")
     verify_receipt_chain(receipts, receipt_id)
     direct = _direct_parent_receipts(receipts)
     if not isinstance(observations, list) or len(observations) != len(direct):
@@ -307,6 +327,10 @@ def verify_parent_observations(
             expected_ids, expected_items = [binding["parent_id"]], [snapshot["upstream"]]
         if expected_ids != _parent_ids(receipts[-1]) or expected_items != observations:
             raise ValueError("Recorded evidence differs from the supplied observations")
+    if include_evidence_summary:
+        # The chain has one consumer and no duplicates, even for a shared ancestor.
+        return _evidence_summary(direct, len(receipts) - 1 - len(direct), source_policy, expected_evidence is not None)
+    return None
 
 
 @dataclass(frozen=True)

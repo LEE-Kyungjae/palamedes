@@ -317,6 +317,34 @@ the policy ID, so generate a fresh preview. Policies without required checks
 retain their existing IDs. Replay checks the saved receipts. To verify the
 file as it exists today, run the check again at the source.
 
+### Inspecting the checks behind a citation
+
+Two receipts can support the same statement with different checks. Add
+`--evidence-summary` to `planning-verify` to list each direct producer, version
+and check in citation order under `evidence_summary.direct_sources`. If generation
+used a preview, also supply the original file with `--expect-preview`.
+
+```sh
+python3 palamedes.py planning-verify --mission mission.json --generation generation.json \
+  --receipt receipt.json --evidence row.json --evidence-from quant 3 \
+  --require-evidence-check quant registered_fields_at_stored_record_index --evidence-summary
+```
+
+- `input_checks` lists checks the producer recorded. An empty list means the receipt names no checks.
+- `required_checks` lists the checks this verification requires for that producer.
+  The command above requires a row comparison. A file-only receipt fails verification and yields no summary.
+- `ancestor_count` counts distinct upstream receipts after excluding direct citations.
+  Shared ancestors count once.
+- `supplied_evidence_checked` indicates whether the verifier compared separate evidence.
+  `source_policy_checked` indicates whether it applied a source policy.
+  `producer_checks_repeated` is `false` because replay does not run the producer's checks again.
+
+In the core, `verify_parent_observations` returns the summary when called with
+`include_evidence_summary=True`. Its default return value remains `None`.
+With the same option, `verify_planning_generation` adds `evidence_summary` to its
+report. The summary omits observation text and identifiers. Review the producer
+names, versions and check labels before sharing the report.
+
 ### Replaying planning inputs and host decisions
 
 If planning used a context file, supply the same file during verification.
