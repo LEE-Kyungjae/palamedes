@@ -915,6 +915,42 @@ outcome, source = batch.by_evidence[batch.evidence_ids[0]]
 검사 함수를 넘기세요. 검사 중에 실패하면 이미 남긴 개별 기록은 보존하고 묶음 결과는
 반환하지 않습니다. 다시 호출하면 파일 상태와 이용권을 포함해 처음부터 검사합니다.
 
+### 여러 행에 적용한 검토의 호출 수 집계하기
+
+앞의 사용량 예제에서 정의한 `invoke_with_usage`와 묶음 예제의 수집 항목 `item`을
+씁니다. 호스트의 비공개 실행 기록에 `(batch_id, usage_id)`를 함께 보관하세요.
+나중에 검증할 때는 그 기록에서 두 값을 읽습니다.
+
+```python
+from palamedes_sdk.capture_batch import capture_batch_id, summarize_capture_review
+from palamedes_sdk.evidence_modules import collection_module
+
+collector = collection_module(verify_capture_artifact_link)
+request = "Source Capture"
+preview = preview_module_prompt(collector, request, depth=2, max_calls=6)
+review = prepare_metered_review(collector, request, invoke_with_usage, expected_preview=preview)
+usage_id = fingerprint(review.usage)
+batch = capture_batch_to_quant(
+    [item, item], cutoff=decision_time, verify_link=verify_capture_artifact_link,
+    from_capture=DataGroundEvidenceAdapter.from_capture, record=receipts.append,
+    stored_artifact=check, collection_review=review.review,
+)
+batch_id = capture_batch_id(batch)
+report = summarize_capture_review(
+    collector, review, batch, expected_batch_id=batch_id, expected_usage_id=usage_id,
+)
+assert (report["submissions"], report["unique_results"]) == (2, 1)
+```
+
+묶음 ID에는 재시도를 포함한 입력 순서와 고유 결과별 영수증 이력이 반영됩니다.
+요약 함수는 Quant 결과를 검사하고 해당 모듈의 영수증을 검토본과 미리보기에 대조합니다.
+묶음에는 수집 결과 원문 없이 영수증만 남으므로 수집 요약은 `outcome_checked=False`입니다.
+Quant 검토본은 `quant_review`로 전달한 뒤 Quant 모듈과 해당 사용량 ID로 확인합니다.
+
+실행마다 영수증이 같아도 사용량 기록은 다를 수 있습니다. 어떤 기록이 한 쌍인지는
+호스트가 관리합니다. 재검증만으로 현재 파일 접근 권한이나 이용권 유효성, 실제 청구액을
+확인할 수 없습니다. 같은 검토본을 여러 묶음에 써도 `new`는 한 번만 더합니다.
+
 ### 이용권이 필요한 자료
 
 Quant 모듈은 변환 전에 선택한 원본과 행 번호, 스테이징 위치, 시각 순서를 대조합니다.

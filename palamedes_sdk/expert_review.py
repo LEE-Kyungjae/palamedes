@@ -326,6 +326,16 @@ def _check_module_preview(module, request, packet, selection, expected):
     return _require_preview(expected, actual)
 
 
+def _review_receipt_fields(module, request: str, packet: dict) -> dict:
+    """Compare only after replaying this exact prompt and checking receipt integrity."""
+    guidance = packet["guidance"]
+    return {
+        "domain": module.domain, "version": module.version, "request_id": fingerprint(request),
+        "guidance_id": fingerprint(guidance), "module_prompt_id": fingerprint(packet),
+        "terms": [item["term"] for item in guidance["techniques"]],
+    }
+
+
 def verify_module_prompt(
     module, request: str, packet: dict, *, selection: SelectionContext = SelectionContext(), outcome=None,
     expected_preview: Optional[dict] = None,
@@ -347,9 +357,7 @@ def verify_module_prompt(
         receipt = outcome.receipt
         if expected_preview is not None and receipt.get("module_preview_id") != preview_id:
             raise ValueError("Module receipt does not match the expected preview")
-        if (receipt.get("version") != module.version or receipt.get("request_id") != fingerprint(request)
-                or receipt.get("guidance_id") != fingerprint(guidance)
-                or receipt.get("module_prompt_id") != fingerprint(packet)
-                or receipt.get("terms") != [item["term"] for item in guidance["techniques"]]):
+        expected = _review_receipt_fields(module, request, packet)
+        if any(receipt.get(key) != value for key, value in expected.items()):
             raise ValueError("Module receipt does not match the reviewed prompt")
     return applied_guidance(guidance, packet["review"], packet["prompt"])

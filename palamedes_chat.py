@@ -190,27 +190,9 @@ def _open(request: urllib.request.Request, provider_name: str) -> Any:
 
 
 def _normalize_token_usage(usage: Dict[str, Any]) -> Dict[str, int]:
-    aliases = {
-        "input_tokens": ("input_tokens", "prompt_tokens"),
-        "output_tokens": ("output_tokens", "completion_tokens"),
-        "cached_input_tokens": ("cached_input_tokens",),
-        "total_tokens": ("total_tokens",),
-    }
-    normalized: Dict[str, int] = {}
-    for target, candidates in aliases.items():
-        for candidate in candidates:
-            value = usage.get(candidate)
-            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
-                normalized[target] = value
-                break
-    if "total_tokens" not in normalized and {
-        "input_tokens",
-        "output_tokens",
-    } <= normalized.keys():
-        normalized["total_tokens"] = (
-            normalized["input_tokens"] + normalized["output_tokens"]
-        )
-    return normalized
+    from palamedes_sdk.token_usage import normalize_token_usage
+
+    return normalize_token_usage(usage)
 
 
 def _provider_execution_identity(provider: Any) -> Dict[str, Any]:
