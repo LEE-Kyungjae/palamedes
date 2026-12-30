@@ -34,15 +34,18 @@ def _normalized(text: str) -> str:
 _DO_NOT = r"(?:do not|don['’]t|never)"
 _AFFIRMATIVE = r"(?<!do not )(?<!don['’]t )(?<!never )"
 _TERMINOLOGY = r"(?:(?:expert |technical )?terminology|(?:expert|technical) terms|technical jargon|prompt enrichment)\b"
-_NOT_NEGATED = r"(?!\s*(?:화)?(?:하|두)?지\s*(?:마|말|않))"
 _PARTICLE = r"(?:은|는|을|를|만|도)?"
+_NEGATIVE_SUFFIX = r"(?:지(?:는|도)?|진)\s*"
+_NEGATION = _NEGATIVE_SUFFIX + r"(?:마|말|않)"
+_PROHIBITION = _NEGATIVE_SUFFIX + r"(?:마|말|않(?:고|도록|게))"
+_NOT_NEGATED = rf"(?!\s*(?:화)?(?:{_PARTICLE}\s*하|두)?{_NEGATION})"
 _TEMPORARY = r"(?:(?:이번(?:에는|엔|에|만)|일단|잠시|여기서|당분간|지금은)\s*)?"
-_OMIT = r"빼(?:고|\s*(?:줘|주세요))"
+_OMIT = r"(?:빼(?:고|\s*(?:줘|주세요))|뺀\s*(?:뒤|다음))"
 _DEFINITION = r"(?:뜻|의미|정의)(?:만|를|을|가|이)?\s*(?:뭐야|뭔가요|무엇인가요|알려|설명해)"
 _SKIP = re.compile(
     rf"용어(?:를|는|의)?\s*{_TEMPORARY}(?:자동\s*)?(?:보강|추가|적용)(?:\s*기능)?{_PARTICLE}\s*"
-    rf"{_TEMPORARY}(?:없이|{_OMIT}|하지\s*(?:마|말)|(?:끄|꺼|금지|생략|중지|비활성){_NOT_NEGATED})"
-    rf"|전문\s*용어{_PARTICLE}\s*{_TEMPORARY}(?:없이|{_OMIT}|(?:사용하|넣|쓰)지\s*(?:마|말))"
+    rf"{_TEMPORARY}(?:없이|{_OMIT}|하{_PROHIBITION}|(?:끄|꺼|금지|생략|중지|비활성){_NOT_NEGATED})"
+    rf"|전문\s*용어{_PARTICLE}\s*{_TEMPORARY}(?:없이|{_OMIT}|(?:사용하|넣|쓰){_PROHIBITION})"
     r"|원문\s*그대로\s*(?:전달|번역|표시|저장)만"
     rf"|\b(?:{_AFFIRMATIVE}(?:disable|turn off|skip)|without(?: adding| using)?|no|"
     rf"{_DO_NOT} (?:add|use|enhance)) (?:any )?{_TERMINOLOGY}"
@@ -96,15 +99,22 @@ _HOLD = (
     rf"(?:제외{_NOT_NEGATED}|멈추고|멈춰|{_DEFER_KO}|"
     r"(?:생략|보류|중지|중단|취소|그만(?:\s*(?:검토|검증|실행))?)(?:해|하(?:고|되|자|세요)|합니다|(?=$|[.,!?;(])))"
 )
+_ALL_TOPICS = r"(?:모두|전부|(?:둘|셋)\s*다)"
 _EXCLUDE = re.compile(
     r"\s*(?:(?:이란|란|이|가|은|는)?\s*(?:뭐야|뭔가요|무엇인가요)"
     rf"|(?:의\s*)?{_DEFINITION}"
-    rf"|{_PARTICLE}\s*(?:(?:모두|둘 다)\s*)?"
-    rf"(?:에\s*대한\s*)?(?:(?:검토|검증|실행|작업){_PARTICLE}\s*)?{_TEMPORARY}(?:"
+    rf"|{_PARTICLE}\s*(?:{_ALL_TOPICS}\s*)?"
+    rf"(?:에\s*대한\s*)?(?:(?:검토|검증|실행|작업){_PARTICLE}\s*)?{_TEMPORARY}"
+    rf"(?:(?:{_ALL_TOPICS}|아예)\s*){{0,2}}(?:"
     rf"{_HOLD}|유지(?!보수)|그대로|말고|건드리지|바꾸지|{_OMIT}|놔두|놔둬|"
     rf"안\s*(?:건드리|바꾸|수정)|(?:결과|기준){_PARTICLE}\s*(?:그대로|유지(?!보수))|unchanged\b|"
     r"보여\s*(?:줘|주고|주되|주기만)|"
-    r"(?:(?:변경|추가|적용|수정|사용|검증|검토|실행|수행|진행)(?:은|는|을|를)?\s*)?하지\s*(?:마|말|않)))"
+    rf"(?:(?:변경|추가|적용|수정|사용|검증|검토|실행|수행|진행)(?:은|는|을|를)?\s*)?하{_NEGATION}))"
+)
+# In "A와 B를 제외하지 말고", the suffix "하지 말" alone reverses the request.
+_KEEP_LIST = re.compile(
+    rf"(?:(?:제외|배제|생략|보류|취소|중단|중지|누락|연기|무시|그만){_PARTICLE}\s*하|"
+    rf"빼(?:놓)?|빠[뜨트]리|건너뛰|미루|미뤄\s*두|멈추|그만두){_NEGATION}"
 )
 _MODIFIERS = r"(?:(?:the|a|an|existing|current)\s+){0,2}"
 _LEAVE = re.compile(rf"\b{_AFFIRMATIVE}leave {_MODIFIERS}$")
@@ -122,7 +132,10 @@ _OR_ACTION = re.compile(rf"\bor {_ACTION} {_MODIFIERS}$")
 _CONNECTOR = r"(?:[,·/、&]|과|와|하고|및|이랑|랑|또는|\b(?:and|or)\b)"
 _AFTER_CONNECTOR = re.compile(_CONNECTOR + r"\s*" + _MODIFIERS + "$")
 _BEFORE_CONNECTOR = re.compile(r"\s*" + _CONNECTOR)
-_BOUNDARY = re.compile(r"[.!?;:。！？]|\b(?:but|then|instead|except)\b|(?:하지만|대신|다음에|하고 나서)")
+_BOUNDARY = re.compile(
+    r"[.!?;:。！？]|\b(?:but|then|instead|except)\b|(?:하지만|대신|다음에|하고 나서)|"
+    r"(?:실행|진행|수행)(?:을|를)?\s*(?:하(?:고|되)|한\s*(?:뒤|다음)|후)"
+)
 
 
 def _linked(phrase: str) -> bool:
@@ -140,7 +153,7 @@ def _excluded(text: str, start: int, end: int) -> bool:
     # Check only a bounded neighborhood, even in a long transcript with repeated cues.
     if _BEFORE_CONNECTOR.match(text, end):
         after = _EXCLUDE.search(text, end, end + 192)
-        if after and _linked(text[end:after.start()]):
+        if after and _linked(text[end:after.start()]) and not _KEEP_LIST.search(text, end, after.end()):
             return True
     # In "verify the checksum" the verb is part of the cue. Include it when
     # distinguishing "skip X and verify ..." from "do not ... or verify ...".
