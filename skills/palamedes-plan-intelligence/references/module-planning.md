@@ -36,6 +36,8 @@ For recurring failures, `--expert-diagnostic` adds competing causes and falsific
 
 Use `--expert-full` with depth 2–4 only when the user wants both rounds. With matching techniques, `D7` and `D6b` then count toward the minimum even if the first candidate passes. Repeat the setting on resume. Check `selected_stage` for the accepted revision (`D7`) or the retained first candidate (`D5`). Verify the resulting plan separately.
 
+For a separate collection or Quant review, use `palamedes_sdk.review_usage` on that host when it can report usage. Check `summarize_metered_review` against the saved usage ID and the module outcome. Count one review once across a batch. Planning's summary covers its own calls. Keep provider retries and missing counts explicit when comparing costs.
+
 ## Preview a comparison and a storage check together
 
 Use this example only when both source domains and the calculation may be shared. Adapt the versions, limits and planning stage to the task. Check the flags with `--help`. On the producing hosts, obtain the following artifacts.

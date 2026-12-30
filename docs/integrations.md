@@ -762,6 +762,45 @@ Other hosts can call `summarize_module_prompt(module, request, packet, outcome=r
 from `palamedes_sdk.review_summary`. Omit `outcome` to verify only the prompt.
 Module packets record the stages without per-call usage or resume information.
 
+### Recording review usage for collection and Quant
+
+The host's `provider` returns a stage response and usage counts. The synchronous
+`save_checkpoint` callback stores the private state and its fingerprint. It
+returns `None` or `True` on success.
+
+```python
+from palamedes_observe import fingerprint
+from palamedes_sdk.expert_review import preview_module_prompt
+from palamedes_sdk.review_usage import (
+    ReviewResponse, prepare_metered_review, summarize_metered_review,
+)
+
+def invoke_with_usage(stage, inputs):
+    output, counts = provider(stage, inputs)
+    return ReviewResponse(output, counts)
+
+preview = preview_module_prompt(module, request, depth=2, max_calls=6)
+item = prepare_metered_review(
+    module, request, invoke_with_usage, expected_preview=preview, checkpoint=save_checkpoint,
+)
+usage_id = fingerprint(item.usage)
+summary = summarize_metered_review(module, item, expected_usage_id=usage_id)
+```
+
+Pass `collection_review=item.review` or `quant_review=item.review` on the
+respective host. Supply `outcome` to the summary function to check the result
+as well. Keep `usage_id` in trusted storage for later verification. A matched
+fingerprint confirms the saved counts. It cannot verify a provider's bill.
+
+To resume a saved `state`, preview with `resume=state["checkpoint"]`, then pass
+`resume=state, expected_resume_id=saved_id` to the review function. Use the
+`fingerprint(state)` retained when saving. For an older native checkpoint,
+pass it directly as `resume` to both calls and omit `expected_resume_id`.
+
+`new` and `reused` count validated stage responses. Stages imported from native
+checkpoints and plain responses without usage count as calls with unknown tokens.
+If a batch uses the same review for several rows, count the review once.
+
 ### Citing a storage reconciliation in a plan
 
 On the DataGround host, include `airflow/dags/utils` on the Python path.

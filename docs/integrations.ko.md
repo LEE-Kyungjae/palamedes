@@ -721,6 +721,45 @@ python3 palamedes.py planning-verify --generation generation.json \
 연결을 확인하세요. `outcome`을 생략하면 프롬프트만 검증합니다. 모듈의 검토 기록에는
 호출별 사용량과 재개 여부가 없어 검토 단계만 표시합니다.
 
+### 수집과 Quant에서 검토 사용량 확인하기
+
+호스트가 검토 단계와 사용량을 함께 받으면 다음처럼 따로 기록하세요. `provider`는
+단계의 응답과 사용량을 반환합니다. `save_checkpoint`는 중단점과 그 지문을
+비공개로 저장하고 성공하면 `None`이나 `True`를 반환하는 동기 함수입니다.
+
+```python
+from palamedes_observe import fingerprint
+from palamedes_sdk.expert_review import preview_module_prompt
+from palamedes_sdk.review_usage import (
+    ReviewResponse, prepare_metered_review, summarize_metered_review,
+)
+
+def invoke_with_usage(stage, inputs):
+    output, counts = provider(stage, inputs)
+    return ReviewResponse(output, counts)
+
+preview = preview_module_prompt(module, request, depth=2, max_calls=6)
+item = prepare_metered_review(
+    module, request, invoke_with_usage, expected_preview=preview, checkpoint=save_checkpoint,
+)
+usage_id = fingerprint(item.usage)
+summary = summarize_metered_review(module, item, expected_usage_id=usage_id)
+```
+
+수집에는 `collection_review=item.review`, Quant에는 `quant_review=item.review`를
+각 호스트에서 넘기세요. `outcome`도 요약 함수에 넘기면 실행 결과와 대조합니다.
+나중에 확인하려면 `usage_id`를 신뢰할 수 있는 곳에 따로 보관하세요.
+지문으로 기록의 변경은 확인할 수 있지만 제공자의 과금 내역은 확인할 수 없습니다.
+
+저장한 `state`로 재개할 때는 미리보기에 `resume=state["checkpoint"]`를 지정하고,
+검토 함수에 `resume=state, expected_resume_id=saved_id`를 추가합니다.
+`saved_id`는 저장 시점의 `fingerprint(state)`입니다. 기존 형식의 중단점만 있으면
+두 함수 모두 `resume`에 그 중단점을 그대로 넘기고 `expected_resume_id`는 생략하세요.
+
+`new`와 `reused`는 검토를 통과한 단계별 응답을 셉니다. 기존 중단점에서 가져오거나
+사용량 없이 응답만 받은 단계도 횟수에는 포함하며, 토큰 수는 미확인으로 둡니다.
+한 번 검토한 요청을 여러 행에 적용해도 사용량은 한 번만 집계하세요.
+
 ### 저장소 대조 결과를 기획 근거로 쓰기
 
 DataGround의 수집 호스트에서 `airflow/dags/utils`를 Python 경로에 추가하고 실제
