@@ -514,7 +514,7 @@ In Python, pass `expected_preview=preview` to `generate_planning_brief` and
 
 ### Combining shared and module catalogs
 
-Planning and collection each have five built-in techniques. Quant has four.
+Run the `expert-catalog` command below to list the built-in techniques and counts by domain for your installation.
 For instance, Planning can compare alternatives with [Decision Analysis](https://www.nasa.gov/reference/6-8-decision-analysis/).
 Quant can check training and forecast windows with [Time Series Cross-Validation](https://otexts.com/fpp3/toolbox.html#sec-tscv).
 For precision errors, use [Decimal Arithmetic](https://docs.python.org/3/library/decimal.html)
@@ -532,7 +532,22 @@ python3 -m palamedes prompt-preview --mission mission.json \
   --expert-catalog shared.tsv --expert-catalog research.tsv
 ```
 
-Only selected domains participate. Names ignore case and spacing for collision
+Domain names and versions are case-sensitive and preserve internal spaces.
+`Module` rejects leading and trailing whitespace at registration. Existing
+receipts retain their original spelling. A policy with a trimmed name or
+version will reject a receipt that includes surrounding whitespace.
+
+In the [custom domain example](../tests/test_custom_module.py), the `audit`
+host checks for duplicate IDs in each list and counts missing records.
+Planning accepts the count only from `audit` version `1` with a recorded
+`unique_ids` check. The individual IDs stay on the host. Run the example
+offline from the repository root.
+
+```sh
+python3 -m unittest discover -s tests -p test_custom_module.py
+```
+
+Only selected domains participate. Technique names ignore case and spacing for collision
 checks. Across catalogs, repeated entries must agree exactly on the domain,
 term spelling, action, check and source. They may add cues. Each technique
 then occupies one candidate slot. A conflict stops the request before any model

@@ -10,7 +10,7 @@ from typing import Callable, Optional, Union
 
 from palamedes_observe import fingerprint
 
-from .expert_prompt import PromptProfile, SelectionContext, Technique, expert_prompt
+from .expert_prompt import PromptProfile, SelectionContext, Technique, _valid_module_identifier, expert_prompt
 from .expert_review import verify_module_prompt
 from .recording import Recorder, RecordRejectedError, confirm_recorded, require_recorder
 
@@ -157,8 +157,8 @@ class SourcePolicy:
 
     def __post_init__(self):
         if (not isinstance(self.allowed, tuple) or not self.allowed
-                or any(not isinstance(pair, tuple) or len(pair) != 2 or not _ids(pair)
-                       or any(value != value.strip() for value in pair) for pair in self.allowed)
+                or any(not isinstance(pair, tuple) or len(pair) != 2
+                       or not all(_valid_module_identifier(value) for value in pair) for pair in self.allowed)
                 or len(set(self.allowed)) != len(self.allowed)):
             raise ValueError("Expected distinct source domain and version pairs")
         domains = {domain for domain, _ in self.allowed}
@@ -228,9 +228,9 @@ class Module:
     check_parent: Optional[Callable[[dict, dict], Optional[bool]]] = None
 
     def __post_init__(self):
-        if not _ids((self.domain, self.version)):
-            raise ValueError("A module requires a domain and version")
-        if self.upstream_domain is not None and not _ids((self.upstream_domain,)):
+        if not _valid_module_identifier(self.domain) or not _valid_module_identifier(self.version):
+            raise ValueError("A module requires a domain and version without surrounding whitespace")
+        if self.upstream_domain is not None and not _valid_module_identifier(self.upstream_domain):
             raise ValueError("Invalid upstream domain")
         if self.source_policy is not None:
             if not isinstance(self.source_policy, SourcePolicy):
