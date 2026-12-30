@@ -3899,7 +3899,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_prompt_options(s)
     _add_planning_inputs(s, preview=True)
     _add_review_provider(s, available_providers, preview=True)
-    s.add_argument("--module-version", help="Version of the non-planning module that saved the review checkpoint.")
+    s.add_argument("--module-version", help="Pin a non-planning preview to this module version. Required on resume.")
     s.add_argument("--bind-inputs", action="store_true",
                    help="Include a planning input fingerprint even without evidence or other planning options.")
     s.add_argument("--max-calls", type=int, help="Check whether a call limit covers review and any planning steps.")

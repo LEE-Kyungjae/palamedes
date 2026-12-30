@@ -763,8 +763,8 @@ def cmd_prompt_preview(args: Any) -> None:
         raise ValueError("Use --mission or --plan-file for planning and --request-file for other modules")
     resume_path = getattr(args, "resume_review", None)
     version = getattr(args, "module_version", None)
-    if version is not None and (args.module == "planning" or resume_path is None):
-        raise ValueError("--module-version requires a non-planning review checkpoint")
+    if version is not None and args.module == "planning":
+        raise ValueError("--module-version requires a non-planning module")
     if (args.module != "planning" or resume_path is None) and any(
         getattr(args, key, None) is not None for key in ("provider", "model", "provider_base_url", "provider_api_key_env")
     ):

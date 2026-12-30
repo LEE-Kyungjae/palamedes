@@ -220,7 +220,7 @@ def preview_module_prompt(
     term_limit: Optional[int] = None, diagnostic: bool = False, full: bool = False,
     resume: Optional[dict] = None, module_version: Optional[str] = None,
 ) -> dict:
-    """Describe a fresh run or replay a versioned review checkpoint without host callbacks."""
+    """Optionally pin a fresh review to a host version. Checkpoints already bind it."""
     if not isinstance(request, str):
         raise ValueError("Expected a text request")
     if max_calls is not None and (type(max_calls) is not int or max_calls < 0):
@@ -246,15 +246,21 @@ def preview_module_prompt(
         },
         "execution_authority_issued": False,
     }
-    if resume is None:
-        if module_version is not None:
-            raise ValueError("Module version is only needed for a review checkpoint")
+    if resume is None and module_version is None:
         return preview
     version = getattr(module, "version", module_version)
     if (not isinstance(version, str) or not version.strip()
+            or (resume is None and version != version.strip())
             or (module_version is not None and module_version != version)):
-        raise ValueError("Review checkpoint requires the matching module version")
+        raise ValueError("Expected a matching module version")
+    if resume is None:
+        return dict(preview, module_version=version)
     return _preview_resume(preview, request, resume, {"domain": module.domain, "version": version})
+
+
+def _expected_module_version(module, expected):
+    # The saved preview selects the check. Only the receiving module supplies its actual version.
+    return module.version if isinstance(expected, dict) and "module_version" in expected else None
 
 
 def _require_preview(expected: dict, actual: dict) -> str:
@@ -282,7 +288,7 @@ def prepare_module_prompt(
         actual = preview_module_prompt(
             module, request, depth=depth, reserved_calls=reserved_calls, max_calls=max_calls,
             selection=selection, term_limit=term_limit, diagnostic=diagnostic, full=full,
-            resume=resume if pinned else None,
+            resume=resume if pinned else None, module_version=_expected_module_version(module, expected_preview),
         )
         _require_preview(expected_preview, actual)
         guidance = actual["guidance"]
@@ -305,7 +311,8 @@ def _check_module_preview(module, request, packet, selection, expected):
     options = dict(depth=review["depth"], term_limit=review.get("term_limit"),
                    diagnostic=review.get("diagnostic", False), full=review.get("full", False),
                    reserved_calls=calls.get("reserved"), max_calls=calls.get("max_calls"))
-    actual = preview_module_prompt(module, request, selection=selection, **options)
+    actual = preview_module_prompt(module, request, selection=selection,
+                                   module_version=_expected_module_version(module, expected), **options)
     # A repair may have been optional at preview time but already used by this packet.
     limit = actual["calls"]["max_calls"]
     if limit is not None and len(review["calls"]) + actual["calls"]["reserved"] > limit:

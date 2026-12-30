@@ -62,6 +62,7 @@ class PlanningSkillTests(unittest.TestCase):
         binding = context_binding("quant", text, pair)
         shared = []
         commands = []
+        versions = {}
         parser = build_parser()
         for tokens in command_lines("module-planning.md"):
             if tokens[:2] == ["set", "--"]:
@@ -97,8 +98,13 @@ class PlanningSkillTests(unittest.TestCase):
                 self.assertEqual(create.call_count, int(args.command == "planning-brief"))
             commands.append(args.command)
             data = json.loads(stream.getvalue())
+            if args.command == "prompt-preview" and args.module != "planning":
+                versions[args.module] = data["module_version"]
+                self.assertEqual(data["depth"], 2)
+                self.assertFalse(data["execution_authority_issued"])
             if redirect:
                 write_new_json(root / redirect, data)
+        self.assertEqual(versions, {"collection": "1", "quant": "3"})
         self.assertEqual(commands, ["prompt-preview"] * 4 + ["planning-brief", "planning-verify"])
         self.assertEqual(len(list((root / "review").glob("*.json"))), 5)
         self.assertEqual(data["review_summary"]["selected_terms"], terms[3:])

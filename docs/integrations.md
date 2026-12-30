@@ -816,11 +816,24 @@ provider settings and replays the saved stages locally.
 
 ### Reviewing a request for another module
 
-For collection or Quant, use
-`preview_module_prompt(module, request, depth=2, resume=saved[-1])`.
-In the CLI, specify `--resume-review` and the original `--module-version`.
-For example, a Quant 2 review uses `--module quant --module-version 2`.
-Include the exact request text, down to the final newline.
+To select a specific version for a fresh collection, Quant or custom review,
+add `--module-version`. This example uses Quant 3 to check a stored file.
+Use Quant 2 for curated rows.
+
+```sh
+python3 -m palamedes prompt-preview --module quant --module-version 3 --expert-depth 2 --request-file request.txt
+```
+
+The CLI records your choice in `module_version` without contacting the host.
+Pass this preview as `expected_preview` when preparing and applying the review.
+A host running a different version rejects the preview before the first review
+call. Existing previews without a version still work. Use `--evidence-from`
+to constrain the versions of incoming evidence in Planning.
+
+To resume, specify `--resume-review` and the original `--module-version` in the CLI.
+In the SDK, use `preview_module_prompt(module, request, depth=2, resume=saved[-1])`.
+Resume previews still check the version through the saved checkpoint. Include
+the exact request text, down to the final newline.
 
 Supply a request the host can share. The host's `invoke(stage, payload)` must
 use a fresh context for each stage and return a JSON object. The collection
@@ -834,7 +847,7 @@ from palamedes_sdk.modules import run_module
 module = collection_module(verify_link)
 request = "Check the Source Capture."
 saved, receipts = [], []
-preview = preview_module_prompt(module, request, depth=2, max_calls=6)
+preview = preview_module_prompt(module, request, depth=2, max_calls=6, module_version="1")
 packet = prepare_module_prompt(module, request, invoke, depth=2, max_calls=6,
                                expected_preview=preview, checkpoint=saved.append)
 outcome = run_module(module, request, {"capture": capture, "artifact": artifact},
