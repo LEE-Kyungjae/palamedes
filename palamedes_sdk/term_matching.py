@@ -34,17 +34,19 @@ def _normalized(text: str) -> str:
 _DO_NOT = r"(?:do not|don['’]t|never)"
 _AFFIRMATIVE = r"(?<!do not )(?<!don['’]t )(?<!never )"
 _TERMINOLOGY = r"(?:(?:expert |technical )?terminology|(?:expert|technical) terms|technical jargon|prompt enrichment)\b"
-_NOT_NEGATED = r"(?!\s*(?:화)?(?:하)?지\s*(?:마|말|않))"
+_NOT_NEGATED = r"(?!\s*(?:화)?(?:하|두)?지\s*(?:마|말|않))"
 _PARTICLE = r"(?:은|는|을|를|만|도)?"
+_TEMPORARY = r"(?:(?:이번(?:에는|엔|에|만)|일단|잠시|여기서|당분간|지금은)\s*)?"
+_OMIT = r"빼(?:고|\s*(?:줘|주세요))"
 _DEFINITION = r"(?:뜻|의미|정의)(?:만|를|을|가|이)?\s*(?:뭐야|뭔가요|무엇인가요|알려|설명해)"
 _SKIP = re.compile(
-    rf"용어(?:를|는|의)?\s*(?:자동\s*)?(?:보강|추가|적용)(?:\s*기능)?{_PARTICLE}\s*"
-    rf"(?:없이|하지\s*(?:마|말)|(?:끄|꺼|금지|생략|중지|비활성){_NOT_NEGATED})"
-    rf"|전문\s*용어{_PARTICLE}\s*(?:없이|빼고|(?:사용하|넣|쓰)지\s*(?:마|말))"
+    rf"용어(?:를|는|의)?\s*{_TEMPORARY}(?:자동\s*)?(?:보강|추가|적용)(?:\s*기능)?{_PARTICLE}\s*"
+    rf"{_TEMPORARY}(?:없이|{_OMIT}|하지\s*(?:마|말)|(?:끄|꺼|금지|생략|중지|비활성){_NOT_NEGATED})"
+    rf"|전문\s*용어{_PARTICLE}\s*{_TEMPORARY}(?:없이|{_OMIT}|(?:사용하|넣|쓰)지\s*(?:마|말))"
     r"|원문\s*그대로\s*(?:전달|번역|표시|저장)만"
     rf"|\b(?:{_AFFIRMATIVE}(?:disable|turn off|skip)|without(?: adding| using)?|no|"
-    rf"{_DO_NOT} (?:add|use|enhance)) {_TERMINOLOGY}"
-    rf"|\b{_DO_NOT} enrich (?:the |this )?prompt\b"
+    rf"{_DO_NOT} (?:add|use|enhance)) (?:any )?{_TERMINOLOGY}"
+    rf"|\b{_DO_NOT} enrich (?:the |this |my )?prompt\b"
     r"|^(?:일단\s*|지금\s*)?(?:잠만잠만|(?:그만해|멈춰|중지해|중단해)(?:\s*줘)?)(?=$|[.,!?\s])"
     r"|^(?:please )?(?:stop here|cancel this)(?=$|[.,!?]|\s+(?:now|please)\b)"
     r"|^(?:중지|중단|취소|그만|(?:please )?(?:stop|cancel))[.!?]*$"
@@ -91,22 +93,22 @@ _WORK = re.compile(
 # A request to pause a task is different from a request to design its stop
 # conditions. Require an imperative, a connector or the end of the clause.
 _HOLD = (
-    rf"(?:에\s*대한\s*)?(?:(?:검토|검증|실행|작업){_PARTICLE}\s*)?"
-    r"(?:(?:이번엔|이번에는|일단|잠시|여기서)\s*)?"
     rf"(?:제외{_NOT_NEGATED}|멈추고|멈춰|{_DEFER_KO}|"
     r"(?:생략|보류|중지|중단|취소|그만(?:\s*(?:검토|검증|실행))?)(?:해|하(?:고|되|자|세요)|합니다|(?=$|[.,!?;(])))"
 )
 _EXCLUDE = re.compile(
     r"\s*(?:(?:이란|란|이|가|은|는)?\s*(?:뭐야|뭔가요|무엇인가요)"
     rf"|(?:의\s*)?{_DEFINITION}"
-    rf"|{_PARTICLE}\s*(?:(?:모두|둘 다)\s*)?(?:"
-    rf"{_HOLD}|"
-    r"유지(?!보수)|그대로|말고|건드리지|바꾸지|빼(?:고|\s*줘)|놔두|놔둬|"
+    rf"|{_PARTICLE}\s*(?:(?:모두|둘 다)\s*)?"
+    rf"(?:에\s*대한\s*)?(?:(?:검토|검증|실행|작업){_PARTICLE}\s*)?{_TEMPORARY}(?:"
+    rf"{_HOLD}|유지(?!보수)|그대로|말고|건드리지|바꾸지|{_OMIT}|놔두|놔둬|"
     rf"안\s*(?:건드리|바꾸|수정)|(?:결과|기준){_PARTICLE}\s*(?:그대로|유지(?!보수))|unchanged\b|"
     r"보여\s*(?:줘|주고|주되|주기만)|"
     r"(?:(?:변경|추가|적용|수정|사용|검증|검토|실행|수행|진행)(?:은|는|을|를)?\s*)?하지\s*(?:마|말|않)))"
 )
 _MODIFIERS = r"(?:(?:the|a|an|existing|current)\s+){0,2}"
+_LEAVE = re.compile(rf"\b{_AFFIRMATIVE}leave {_MODIFIERS}$")
+_ALONE = re.compile(r" alone\b")
 _ACTION = rf"(?:use|modify|run|touch|{_WORK_VERB})"
 _CUE_VERB = re.compile(_ACTION + r" ")
 _EXCLUDE_PREFIX = re.compile(
@@ -130,6 +132,10 @@ def _linked(phrase: str) -> bool:
 def _excluded(text: str, start: int, end: int) -> bool:
     """Recognize lists without loading other domains to identify their nouns."""
     if _EXCLUDE.match(text, end):
+        return True
+    # "Review X alone" still requests X. Require both halves of "leave X alone".
+    alone = _ALONE.match(text, end)
+    if alone and not _CONDITION.match(text, alone.end()) and _LEAVE.search(text, max(0, start - 192), start):
         return True
     # Check only a bounded neighborhood, even in a long transcript with repeated cues.
     if _BEFORE_CONNECTOR.match(text, end):
