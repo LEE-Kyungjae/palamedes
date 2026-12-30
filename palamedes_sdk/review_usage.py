@@ -86,9 +86,9 @@ def prepare_metered_review(
     module, request: str, invoke: Callable[[str, dict], Union[dict, ReviewResponse]], *,
     expected_preview: dict, selection: SelectionContext = SelectionContext(),
     checkpoint: Optional[Recorder] = None, resume: Optional[dict] = None,
-    expected_resume_id: Optional[str] = None,
+    expected_resume_id: Optional[str] = None, reserve_attempt: Optional[Recorder] = None,
 ) -> MeteredReview:
-    """Use the host's approved preview for every setting. Only completed stages count.
+    """Only completed stages enter usage. reserve_attempt also sees unsuccessful attempts.
 
     A private checkpoint includes the native checkpoint and the usage prefix. Save
     its fingerprint independently for resumption. Native checkpoints alone can be
@@ -121,7 +121,7 @@ def prepare_metered_review(
         reserved_calls=budget.get("reserved"), max_calls=budget.get("max_calls"),
         term_limit=preview.get("term_limit"), diagnostic=preview.get("diagnostic", False),
         full=preview.get("full", False), expected_preview=preview, resume=native,
-        checkpoint=record_usage if checkpoint is not None else None,
+        checkpoint=record_usage if checkpoint is not None else None, reserve_attempt=reserve_attempt,
     )
     if packet is None:
         raise ValueError("Missing reviewed prompt")

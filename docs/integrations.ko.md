@@ -635,6 +635,50 @@ candidate_limit=6)`을 씁니다. 설치된 스킬에서 지원하면 `terms.py`
 초안과 수정에 전달한 기법이 있습니다. 상한이 바뀌면 처음부터 검토합니다.
 깊이 2에서 `D2b`를 거쳤다면 첫 평가 파일은 `05-D6.json`입니다.
 
+### 실패한 호출까지 제한하기
+
+`--max-calls`는 저장된 검토 단계와 기획 초안·수정에 필요한 호출을 셉니다.
+재시작 전의 실패도 포함하려면 시도 한도를 별도로 만드세요. 아래 두 명령은
+모델을 호출하지 않습니다. 첫 명령은 새 파일을 만들고 두 번째는 잔여 횟수를 읽습니다.
+
+```sh
+python3 -m palamedes attempt-budget --file attempts.jsonl --create 7
+python3 -m palamedes attempt-budget --file attempts.jsonl
+```
+
+기획을 실행할 때 `planning-brief`에 `--attempt-budget attempts.jsonl`을 추가합니다.
+재개할 때도 같은 파일을 지정하세요. 검토 4단계와 기획 2단계가 필요하고 D2에서
+통신이 끊겼다면 첫 실행에서 두 번을 썼습니다. D1을 재사용하고 D2부터 다시
+호출하면 다섯 번이 더 필요합니다. 수정 검토가 추가되면 D7과 D6b, 기획 두 단계의
+잔여 횟수를 확인한 뒤 D7을 시작합니다.
+
+수집·Quant에서 같은 파일을 사용하면 기획과 한도를 공유합니다. 아래 예제에서
+`module`, `request`, `invoke`, `preview`는 해당 호스트에서 준비합니다.
+
+```python
+from palamedes_sdk.attempt_budget import open_attempt_budget
+from palamedes_sdk.review_usage import prepare_metered_review
+
+with open_attempt_budget("attempts.jsonl") as reserve:
+    result = prepare_metered_review(
+        module, request, invoke, expected_preview=preview, reserve_attempt=reserve,
+    )
+```
+
+- `prepare_module_prompt`, `run_prompt_review`, `generate_planning_brief`도
+  `reserve_attempt`를 받습니다. 저장된 응답을 재사용할 때는 차감하지 않습니다.
+- 새 호출 직전에 한 번씩 기록합니다. 응답 오류나 체크포인트 저장 거절로 중단돼도
+  기록은 남습니다. 기록 직후 프로세스가 종료되면 공급자가 요청을 받지 않았을 수도
+  있습니다. 실제 과금과 공급자 내부 재시도는 공급자 기록에서 확인하세요.
+- 호스트가 관리하는 로컬 파일을 쓰세요. 파일을 열어 둔 동안 다른 실행은 접근할
+  수 없습니다. 수동 편집이나 이전 사본으로의 복원은 잔여 횟수를 바꿀 수 있습니다.
+  시도 번호, 모듈명, 단계와 필요 횟수만 기록합니다. 파일은 실행 승인에 쓰지 않습니다.
+- 여러 서버에서 공유하려면 호스트 저장소에 동기 함수로 구현하세요. 함수는
+  `domain`, `stage`, `minimum_calls`가 담긴 객체를 받습니다. 현재 시도와 남은 필수
+  단계, 예약 호출을 합친 `minimum_calls` 이상 남아 있는지 검사하고 **한 번만**
+  차감하는 작업을 한 트랜잭션으로 처리합니다. 성공하면 `True` 또는 `None`을,
+  거부하면 `False`를 반환합니다.
+
 ### 중단된 기획 검토 이어서 실행하기
 
 검토 단계를 저장하려면 `planning-brief`에 `--review-checkpoints <새 디렉터리>`와

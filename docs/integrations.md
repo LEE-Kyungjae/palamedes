@@ -667,6 +667,52 @@ generation retains all candidates in `expert_candidates`. The draft and revision
 use the shortlist in `expert_prompt.techniques`. Changing the limit requires a
 fresh review. With `D2b` at depth 2, the first evaluation file is `05-D6.json`.
 
+### Limiting attempts across retries
+
+`--max-calls` counts completed review stages and the two planning calls.
+To include failed attempts across restarts, set a separate limit. These
+commands create a private file and inspect it without calling a provider.
+
+```sh
+python3 -m palamedes attempt-budget --file attempts.jsonl --create 7
+python3 -m palamedes attempt-budget --file attempts.jsonl
+```
+
+Add `--attempt-budget attempts.jsonl` to `planning-brief`. Use the same file
+when resuming. Suppose a plan needs four review stages and two planning calls.
+If the connection drops during D2, two attempts have been spent. Reusing D1
+leaves five calls to make. If D6 requests repairs, the host checks that it has
+room for D7, D6b, drafting and revision before starting D7.
+
+Collection, Quant and Planning can share a limit by using the same file.
+The host supplies `module`, `request`, `invoke` and its approved `preview`.
+
+```python
+from palamedes_sdk.attempt_budget import open_attempt_budget
+from palamedes_sdk.review_usage import prepare_metered_review
+
+with open_attempt_budget("attempts.jsonl") as reserve:
+    result = prepare_metered_review(
+        module, request, invoke, expected_preview=preview, reserve_attempt=reserve,
+    )
+```
+
+- `prepare_module_prompt`, `run_prompt_review` and `generate_planning_brief` also
+  accept `reserve_attempt`. Reusing a saved stage costs no attempts.
+- The host records each attempt before calling the provider. Invalid responses
+  and rejected checkpoint writes leave that record in place. A process can
+  stop after recording an attempt but before the request reaches the provider.
+  Check provider records for billing and internal retries.
+- Keep the file on a trusted local filesystem. The writer locks it throughout
+  the operation. Manual edits or restoring an older copy can change the balance.
+  Entries contain only the sequence number, domain, stage and required call
+  count. The journal grants no execution authority.
+- To coordinate multiple machines, supply a synchronous callback backed by the
+  host's store. It receives a dictionary with `domain`, `stage` and `minimum_calls`.
+  The minimum includes this attempt, remaining required stages and reserved calls.
+  In one transaction, check that the remaining balance covers the minimum and
+  debit **one** attempt. Return `True` or `None` on success and `False` to refuse.
+
 ### Resuming a planning review
 
 Pass `--review-checkpoints <new-directory>` and `--expert-depth` 2, 3 or 4 to
