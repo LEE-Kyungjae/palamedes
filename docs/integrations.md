@@ -793,6 +793,26 @@ a claim in a document. A field match establishes agreement with the stored
 record. It cannot establish the truth of the source. Planning receives no file
 previews, storage paths or connection settings through the observation.
 
+When a reader report fails verification, `StoredArtifactCheck` raises a
+[`StoredArtifactError`](../palamedes_sdk/dataground_artifacts.py), a subclass of
+`ValueError`. The host can inspect the exception's `reason`. The rejected Quant
+receipt records only the exception class in `error_type` for the failure.
+
+| Exception | What to check |
+| --- | --- |
+| `StoredFileMissing` | Look for the file at the registered location. |
+| `StorageUnavailable` | Check storage connectivity and access permissions. |
+| `StoredReadLimitExceeded` | Check the remaining time, byte budget and JSON size limit. |
+| `StoredBytesMismatch` | Compare the file size and checksum with the manifest and check for changes during the read. |
+| `StoredJSONUnavailable` | Check the record index and reader environment. `resource_limits_unavailable` means the reader could not set its required resource limits. |
+| `StoredJSONMismatch` | `json_field_missing` indicates an absent field. `json_value_mismatch` indicates a different value. |
+| `InvalidStoredReport` | Check for missing metadata, an unknown status or fields in the wrong order. |
+
+The reader can exhaust its time budget after setting `verified` to true for
+the file. Conversion stops if the JSON check is incomplete. Once the problem
+is resolved, resubmitting a reference or batch checks access, bytes and
+registered fields again.
+
 ### Handling retries in a capture batch
 
 Use a stable record ID within each source and an explicit `row["revision"]` for each

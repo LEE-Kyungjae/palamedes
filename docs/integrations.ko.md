@@ -752,6 +752,25 @@ JSON은 `symbol`, `claim`, `event_time`, `known_at`과 입력에 있는 값, 단
 문서 속 주장의 진위는 알 수 없습니다. 필드 검사는 저장한 행과의 일치 여부까지만
 확인합니다. 관찰을 전달할 때 원본 미리보기, 저장 경로, 연결 설정은 기획에 보내지 않습니다.
 
+판독 결과가 검증을 통과하지 못하면 `StoredArtifactCheck`는 `ValueError`를 상속한
+[`StoredArtifactError`](../palamedes_sdk/dataground_artifacts.py)를 발생시킵니다.
+호스트에서는 예외의 `reason`을 읽을 수 있습니다. Quant의 거절 기록에는
+`error_type`으로 예외 클래스 이름만 남습니다.
+
+| 예외 | 확인할 항목 |
+| --- | --- |
+| `StoredFileMissing` | 등록된 파일이 원래 위치에 있는지 확인합니다. |
+| `StorageUnavailable` | 저장소 연결과 접근 허용 범위를 확인합니다. |
+| `StoredReadLimitExceeded` | 남은 읽기 시간과 바이트 수, JSON 크기 한도를 확인합니다. |
+| `StoredBytesMismatch` | 전달 기록과 파일의 크기·체크섬, 읽는 동안의 변경 여부를 대조합니다. |
+| `StoredJSONUnavailable` | 등록된 행 번호와 판독 환경을 확인합니다. `resource_limits_unavailable`이면 판독기에 필요한 자원 제한을 설정할 수 없었습니다. |
+| `StoredJSONMismatch` | `json_field_missing`은 필드 누락, `json_value_mismatch`는 값 불일치입니다. |
+| `InvalidStoredReport` | 메타데이터 누락, 지원하지 않는 상태, 필드 순서 등 판독기 응답을 확인합니다. |
+
+파일 검증 직후 시간을 소진하면 `verified`가 참이어도 JSON 검증이 끝나지 않을 수 있습니다.
+이 경우 변환을 중단합니다. 원인을 해결한 뒤 같은 참조나 묶음을 다시 제출하면
+이용 권한과 파일, 등록 필드를 다시 확인합니다.
+
 ### 한 묶음에서 수집 재시도 구분하기
 
 출처 안에서 같은 자료를 계속 가리키는 레코드 ID를 쓰고 `row["revision"]`에
