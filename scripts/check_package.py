@@ -37,9 +37,7 @@ def project_files(root: Path) -> dict[str, Path]:
             raise ValueError(f"Missing package {package}")
         for path in (root / package).rglob("*.py"):
             files[path.relative_to(root).as_posix()] = path
-    if "palamedes_sdk/_team_cognition.py" in files:
-        raise ValueError("Reserved wheel path palamedes_sdk/_team_cognition.py")
-    files["palamedes_sdk/_team_cognition.py"] = root / LEDGER
+    files.update(ledger_files(root))
     return files
 
 
@@ -53,6 +51,27 @@ def imports(path: Path, module: str):
         elif isinstance(node, ast.ImportFrom) and node.module:
             package = module if path.name == "__init__.py" else module.rpartition(".")[0]
             yield node.lineno, resolve_name("." * node.level + node.module, package)
+
+
+def ledger_files(root: Path) -> dict[str, Path]:
+    """Map the standalone ledger and its explicit dependencies into the SDK."""
+    root = root.resolve()
+    ledger = root / LEDGER
+    if not ledger.is_file() or ledger.resolve() != ledger:
+        raise ValueError(f"Missing or invalid ledger source: {LEDGER}")
+
+    files = {"palamedes_sdk/_team_cognition.py": ledger}
+    # Older ledgers use fcntl directly. A stray sibling must not enter a wheel.
+    if any(name == "palamedes_sdk._filelock" for _, name in imports(ledger, "palamedes_sdk._team_cognition")):
+        lock = ledger.with_name("_filelock.py")
+        if not lock.is_file() or lock.resolve() != lock:
+            raise ValueError(f"Missing or invalid ledger source: {lock.relative_to(root)}")
+        files["palamedes_sdk/_filelock.py"] = lock
+    for name in files:
+        target = root / name
+        if target.exists() or target.with_suffix("").is_dir():
+            raise ValueError(f"Reserved wheel path {name}")
+    return files
 
 
 def module_errors(root: Path, files: dict[str, Path]) -> list[str]:

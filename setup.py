@@ -11,7 +11,9 @@ from setuptools.command.build_py import build_py
 # Use the same inventory and validation for wheel, sdist and package-check.
 # Loading by path keeps isolated builds independent of an installed Palamedes.
 CHECKER = "scripts/check_package.py"
-CONTRACTS = run_path(CHECKER)["contract_files"](Path.cwd())
+inventory = run_path(CHECKER)
+CONTRACTS = inventory["contract_files"](Path.cwd())
+LEDGER_FILES = inventory["ledger_files"](Path.cwd())
 
 
 class BuildCore(build_py):
@@ -20,8 +22,8 @@ class BuildCore(build_py):
     def find_package_modules(self, package, package_dir):
         modules = super().find_package_modules(package, package_dir)
         if package == "palamedes_sdk":
-            source = "scaffolds/palamedes_agents/src/palamedes_agents/team_cognition.py"
-            modules.append((package, "_team_cognition", source))
+            for name, source in LEDGER_FILES.items():
+                modules.append((package, Path(name).stem, str(source.relative_to(Path.cwd()))))
         return modules
 
     def get_source_files(self):
