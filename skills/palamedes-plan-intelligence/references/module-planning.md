@@ -73,8 +73,13 @@ To resume, keep the same provider and model. Add `--resume-review` with the same
 
 ## Verify offline
 
+Keep the preview you checked. For a resumed run, use its new preview and matching output files. Check that `planning-verify --help` lists `--expect-preview` before relying on this comparison.
+
 ```sh
-python3 -m palamedes planning-verify "$@" --generation generation.json --receipt receipt.json --review-summary
+python3 -m palamedes planning-verify "$@" --generation generation.json --receipt receipt.json \
+  --expect-preview preview.json --review-summary
 ```
 
-Confirm `valid`, `inputs_checked`, `context_checked`, `evidence_checked`, `context_binding_checked` and `source_policy_checked` for this example. Distinguish selected and omitted techniques, reused and fresh calls, and missing token reports. Check the claims against the originals. Explain the two dates, values, unit, cutoff, difference and limitations separately from the quoted observations. Check the host's decision and `assessment_rechecked` before reporting acceptance. If no host decision is present, report structural validation only. Judge quality against the user's decision criteria and actual evidence.
+Confirm `valid`, `preview_checked`, `inputs_checked`, `context_checked`, `evidence_checked`, `context_binding_checked` and `source_policy_checked` for this example. Earlier generations without `planning_preview_id` cannot confirm a preview match. Preserve those records and state which checks were possible.
+
+Distinguish selected and omitted techniques, reused and fresh calls, and missing token reports. Check the claims against the originals. Explain the two dates, values, unit, cutoff, difference and limitations separately from the quoted observations. Check the host's decision and `assessment_rechecked` before reporting acceptance. If no host decision is present, report structural validation only. Judge quality against the user's decision criteria and actual evidence.

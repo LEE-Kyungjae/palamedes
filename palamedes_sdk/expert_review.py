@@ -241,17 +241,38 @@ def preview_module_prompt(
     return _preview_resume(preview, request, resume, {"domain": module.domain, "version": version})
 
 
+def _require_preview(expected: dict, actual: dict) -> str:
+    """Compare the complete JSON, including optional checks, order and numeric types."""
+    digest = fingerprint(actual)
+    if not isinstance(expected, dict) or fingerprint(_snapshot(expected)) != digest:
+        raise ValueError("Inputs or guidance differ from the expected preview")
+    return digest
+
+
 def prepare_module_prompt(
     module, request: str, invoke: Callable[[str, dict], dict], *, depth: int,
     max_calls: Optional[int] = None, selection: SelectionContext = SelectionContext(),
     checkpoint: Optional[Recorder] = None, resume: Optional[dict] = None,
     term_limit: Optional[int] = None, diagnostic: bool = False, full: bool = False,
+    expected_preview: Optional[dict] = None, reserved_calls: int = 0,
 ) -> Optional[dict]:
     """Review a host-approved request separately from capture, conversion or other execution."""
-    guidance = _advice(module, request, selection) if depth else {}
+    if expected_preview is None:
+        guidance = _advice(module, request, selection) if depth else {}
+    else:
+        # Only a resume preview pins the choice of checkpoint.
+        pinned = isinstance(expected_preview, dict) and "review_resume" in expected_preview
+        actual = preview_module_prompt(
+            module, request, depth=depth, reserved_calls=reserved_calls, max_calls=max_calls,
+            selection=selection, term_limit=term_limit, diagnostic=diagnostic, full=full,
+            resume=resume if pinned else None,
+        )
+        _require_preview(expected_preview, actual)
+        guidance = actual["guidance"]
     scope = _module_scope(module)
     result = run_prompt_review(request, guidance, invoke, depth=depth, max_calls=max_calls, term_limit=term_limit,
-                               diagnostic=diagnostic, full=full, checkpoint=checkpoint, resume=resume, scope=scope)
+                               diagnostic=diagnostic, full=full, checkpoint=checkpoint, resume=resume, scope=scope,
+                               reserved_calls=reserved_calls)
     if not result["stages"]:
         return None
     return {"contract": _PACKET, **scope, "guidance": guidance, **result}

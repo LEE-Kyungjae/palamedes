@@ -104,6 +104,6 @@ class PlanningSkillTests(unittest.TestCase):
         self.assertEqual(data["review_summary"]["selected_terms"], terms[3:])
         self.assertEqual(data["call_count"], 7)
         self.assertFalse(data["execution_authority_issued"])
-        for key in ("valid", "inputs_checked", "context_checked", "evidence_checked",
+        for key in ("valid", "preview_checked", "inputs_checked", "context_checked", "evidence_checked",
                     "context_binding_checked", "source_policy_checked"):
             self.assertTrue(data[key])

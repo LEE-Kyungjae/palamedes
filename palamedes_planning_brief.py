@@ -11,10 +11,10 @@ from typing import Any, Callable, Dict, Optional, Union
 
 from palamedes_sdk.context_binding import _require_recorded_binding, require_context_binding
 from palamedes_sdk.expert_catalog import read_catalogs
-from palamedes_sdk.expert_review import _preview_resume, preview_module_prompt, run_prompt_review
+from palamedes_sdk.expert_review import _preview_resume, _require_preview, preview_module_prompt, run_prompt_review
 from palamedes_sdk.review_summary import _planning_review_summary
 from palamedes_sdk.planning_checks import (
-    MAX_PLANNING_CONTEXT_CHARS, planning_status, record_planning_checks, verify_planning_checks,
+    MAX_PLANNING_CONTEXT_CHARS, check_planning_preview, planning_status, record_planning_checks, verify_planning_checks,
 )
 from palamedes_sdk.expert_domains import (
     domain_techniques, planning_field_advice, planning_selection, planning_techniques,
@@ -330,8 +330,23 @@ def generate_planning_brief(
     evidence: Optional[Union[Outcome, Observation, ObservationSet]] = None,
     source_policy: Optional[SourcePolicy] = None,
     expected_context_binding: Optional[str] = None,
+    expected_preview: Optional[dict] = None,
 ) -> Dict[str, Any]:
     """Keep the planning wire format while allowing hosts to record module outcomes."""
+    preview_id = None
+    if expected_preview is not None:
+        if not isinstance(expected_preview, dict) or "input_id" not in expected_preview:
+            raise ValueError("The expected preview needs an input ID. Run prompt-preview with --bind-inputs")
+        actual = preview_planning_prompt(
+            mission_record, plan_scale=plan_scale, planning_stage=planning_stage, context=context,
+            expert_depth=expert_depth, expert_candidate_limit=expert_candidate_limit,
+            expert_term_limit=expert_term_limit, expert_diagnostic=expert_diagnostic, expert_full=expert_full,
+            techniques=techniques, supporting_domains=supporting_domains, max_calls=max_calls,
+            evidence=evidence, source_policy=source_policy, expected_context_binding=expected_context_binding,
+            bind_inputs=True, provider=provider,
+            resume_review=resume_review if "review_resume" in expected_preview else None,
+        )
+        preview_id = _require_preview(expected_preview, actual)
     if expected_context_binding is not None:
         require_context_binding(expected_context_binding, context, evidence)
 
@@ -340,8 +355,13 @@ def generate_planning_brief(
             raise ValueError("Expected planning context text")
         if assess is not None and not callable(assess):
             raise TypeError("Expected a planning assessment callback")
+        if preview_id is not None and (_fingerprint(inputs) != actual["input_id"]
+                                       or _fingerprint(guidance) != actual["guidance_id"]):
+            raise ValueError("Planning inputs or guidance changed after the expected preview check")
         result = _generate_brief(provider=provider, guidance=guidance, review_checkpoint=review_checkpoint,
                                  resume_review=resume_review, context_binding=expected_context_binding, **inputs)
+        if preview_id is not None:
+            result["planning_preview_id"] = preview_id
         return record_planning_checks(result, inputs, assess)
 
     def verify(inputs, result):
@@ -573,6 +593,7 @@ def _verify_guidance(generation, receipt, mission_record):
 def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), mission_record=None,
                                context=None, assess=None, source_policy: Optional[SourcePolicy] = None,
                                expected_context_binding: Optional[str] = None,
+                               expected_preview: Optional[dict] = None,
                                include_review_summary: bool = False):
     """Recheck a saved local result and its receipt chain without contacting a provider."""
     if type(include_review_summary) is not bool:
@@ -631,6 +652,7 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
     if receipt["evidence_ids"] != evidence_ids:
         raise ValueError("Planning evidence differs from receipt")
     review = _verify_guidance(generation, receipt, mission_record)
+    check_planning_preview(generation, receipt, expected_preview, source_policy, expected_context_binding)
     report = {
         "valid": True, "receipt_id": receipt_id, "mission_checked": mission_record is not None,
         **({"context_binding_checked": True} if expected_context_binding is not None else {}),
@@ -641,6 +663,10 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
         "planning_brief_id": generation["planning_brief"]["planning_brief_id"],
         "call_count": generation["call_count"], "execution_authority_issued": False,
     }
+    if expected_preview is not None:
+        if not report["inputs_checked"]:
+            raise ValueError("Rechecking the expected preview requires the original mission and context")
+        report["preview_checked"] = True
     if include_review_summary:
         report["review_summary"] = _planning_review_summary(generation, receipt, review)
     return report
@@ -766,6 +792,7 @@ def _source_policy(args) -> Optional[SourcePolicy]:
 
 def cmd_planning_verify(args: Any) -> None:
     summary = _read_object(args.receipt)
+    expected = getattr(args, "expect_preview", None)
     context = None
     if getattr(args, "context_file", None):
         try:
@@ -776,6 +803,7 @@ def cmd_planning_verify(args: Any) -> None:
         _read_object(args.generation), summary.get("receipt"), summary.get("receipt_id"),
         parents=summary.get("parents", ()), mission_record=_read_planning_mission(args),
         include_review_summary=getattr(args, "review_summary", False),
+        expected_preview=_read_object(expected) if expected is not None else None,
         expected_context_binding=getattr(args, "expect_context_binding", None),
         source_policy=_source_policy(args),
         context=context,
@@ -856,8 +884,10 @@ def cmd_planning_brief(args: Any) -> None:
     expected = getattr(args, "expect_preview", None)
     resume_path = getattr(args, "resume_review", None)
     resume = _read_object(resume_path) if resume_path is not None else None
-    provider = None
+    saved = None
     if expected is not None:
+        # Check fresh inputs before constructing the provider. The SDK also binds
+        # the accepted preview to the output and checks any provider-bound resume.
         preview = preview_planning_prompt(mission, bind_inputs=True, **options)
         saved = _read_object(expected)
         if "input_id" not in saved:
@@ -867,20 +897,18 @@ def cmd_planning_brief(args: Any) -> None:
             if (resume is None or not isinstance(replay, dict)
                     or replay.get("checkpoint_id") != resume.get("checkpoint_id")):
                 raise ValueError("Review checkpoint differs from the expected preview")
-            provider = _planning_provider(args)
-            preview = preview_planning_prompt(mission, resume_review=resume, provider=provider, **options)
-        if _fingerprint(preview) != _fingerprint(saved):
-            raise ValueError("Planning inputs or guidance differ from the expected preview")
+        else:
+            _require_preview(saved, preview)
     elif policy is not None:
         # Reject incompatible files before constructing the configured provider.
         evidence = options["evidence"]
         direct = evidence.observations if isinstance(evidence, ObservationSet) else (evidence,)
         policy.require(tuple(item.receipt for item in direct if item is not None))
-    if provider is None:
-        provider = _planning_provider(args)
+    provider = _planning_provider(args)
     result = generate_planning_brief(
         mission,
         provider,
+        expected_preview=saved,
         review_checkpoint=_review_writer(getattr(args, "review_checkpoints", None), output),
         resume_review=resume,
         record=receipts.append,
@@ -892,6 +920,7 @@ def cmd_planning_brief(args: Any) -> None:
         "output": str(output),
         "receipt": receipts[0],
         "receipt_id": _fingerprint(receipts[0]),
+        **({"planning_preview_id": result["planning_preview_id"]} if saved is not None else {}),
         **({"context_binding_checked": True} if options["expected_context_binding"] is not None else {}),
         **({"source_policy_checked": True} if policy is not None else {}),
         **({"parents": parents} if parents else {}),

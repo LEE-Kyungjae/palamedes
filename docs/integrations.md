@@ -326,7 +326,7 @@ checks and sources from the selected techniques.
 
 If you exported `pair.json` with `quant-verify --export-evidence`, check it
 alongside the mission. This example accepts Quant 2. If Quant 3 checked the
-stored files, use version 3 in both commands.
+stored files, use version 3 in all three commands below.
 
 ```bash
 python3 -m palamedes prompt-preview --mission "$run/mission.json" \
@@ -354,6 +354,26 @@ python3 -m palamedes planning-brief --mission "$run/mission.json" \
   --evidence pair.json --evidence-from quant 2 --expect-preview "$run/preview.json" \
   --output "$run/brief.json" > "$run/receipt.json"
 ```
+
+With `--expect-preview`, the generation and CLI summary include
+`planning_preview_id`, a fingerprint of the complete preview. The receiving
+host can check its own trusted copy offline without the model or the catalog.
+
+```bash
+python3 -m palamedes planning-verify --mission "$run/mission.json" \
+  --evidence pair.json --evidence-from quant 2 --expect-preview "$run/preview.json" \
+  --generation "$run/brief.json" --receipt "$run/receipt.json" --review-summary
+```
+
+Use the original mission or plan and repeat any context, source policy and
+`--expect-context-binding` options. The verifier sets `preview_checked` to true
+after matching the preview fingerprint, inputs, guidance and direct sources.
+With this flag it rejects older generations that lack the fingerprint. Without
+the flag it runs the usual checks and omits `preview_checked`. This comparison
+cannot authenticate the producer or show what the current catalog would select.
+
+In Python, pass `expected_preview=preview` to `generate_planning_brief` and
+`verify_planning_generation`. Verify against the receiving host's trusted copy.
 
 ### Combining shared and module catalogs
 
@@ -625,18 +645,26 @@ host supplies `verify_link`, `capture` and `artifact`.
 
 ```python
 from palamedes_sdk.evidence_modules import collection_module
-from palamedes_sdk.expert_review import prepare_module_prompt, verify_module_prompt
+from palamedes_sdk.expert_review import prepare_module_prompt, preview_module_prompt, verify_module_prompt
 from palamedes_sdk.modules import run_module
 
 module = collection_module(verify_link)
 request = "Check the Source Capture."
 saved, receipts = [], []
-packet = prepare_module_prompt(module, request, invoke, depth=2, max_calls=6, checkpoint=saved.append)
+preview = preview_module_prompt(module, request, depth=2, max_calls=6)
+packet = prepare_module_prompt(module, request, invoke, depth=2, max_calls=6,
+                               expected_preview=preview, checkpoint=saved.append)
 outcome = run_module(module, request, {"capture": capture, "artifact": artifact},
                      record=receipts.append, prepared_prompt=packet)
 if packet is not None:
     verify_module_prompt(module, request, packet, outcome=outcome)
 ```
+
+For collection and Quant, `expected_preview` checks the request, guidance and
+budget before review. Pass the same `reserved_calls` to both functions if the
+host reserves calls for later work. A resume preview requires the same
+checkpoint. Pass the outcome to `verify_module_prompt` to check which review
+packet the module used.
 
 Depth 0 or no matching technique returns `None` without provider calls. To
 disable local guidance too, pass `enabled=False` to `run_module`. Review calls
