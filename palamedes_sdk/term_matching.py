@@ -55,6 +55,21 @@ _STOP_ONLY = re.compile(
     r"[^.!?;:]{1,192}(?:중지해|중단해|그만해|멈춰|취소해)(?:\s*(?:줘|주세요))?)[.!?]*"
 )
 _CONDITION = re.compile(r",? ?\b(?:if|when|unless|once|until|after)\b|(?:하면|되면|나면|내면|일 때)")
+_DEFER_ACTION = r"(?:defer|postpone)(?: (?:checking|reviewing|running|using))?"
+_DEFER_CONDITION = re.compile(r",? ?\b(?:if|when|unless)\b|(?:하면|되면|나면|내면|일 때)")
+_DEFER_KO = (
+    r"(?:(?:나중에|다음에|추후에?)\s*(?:(?:검토|검증|실행|작업)\s*)?(?:하고|하자|하세요|해|(?=$|[.,!?;]))"
+    r"|(?:(?:뒤로|추후로|다음으로)\s*)?(?:미뤄(?!\s*두지)|미루고|미루자|미루세요))"
+    r"(?:\s*(?:줘|주세요))?(?=$|[\s.,!?;])"
+)
+_DEFER_ONLY = re.compile(
+    rf"(?:(?:please )?{_DEFER_ACTION} (?P<en>[^.!?;:]{{1,192}})|"
+    rf"(?P<ko>[^.!?;:]{{1,192}}?){_DEFER_KO})[.!?]*"
+)
+_POSTPONE_REQUEST = re.compile(
+    r"(?:(?:please )?(?:run|check|review|verify|validate) (?:the )?(?P<en>[^,.:;!?]{1,192}) later"
+    r"|(?:나중에|다음에|추후에) (?P<ko>[^,.:;!?]{1,192})[을를]\s*하(?:자|세요))[.!?]*"
+)
 _ASK_TERM = re.compile(r"(?:please )?what is (?:a |an |the )?([^.!?;:]{1,192})[.?]*")
 _READ_ONLY = re.compile(
     r"(?:원문\s*그대로|보여\s*줘(?:봐)?|열어\s*줘|(?:번역|재생|저장|설치|조회|전달|확인|표시)(?:만)?\s*(?:해\s*줘|해)?)[.!?]*$"
@@ -78,7 +93,7 @@ _WORK = re.compile(
 _HOLD = (
     rf"(?:에\s*대한\s*)?(?:(?:검토|검증|실행|작업){_PARTICLE}\s*)?"
     r"(?:(?:이번엔|이번에는|일단|잠시|여기서)\s*)?"
-    rf"(?:제외{_NOT_NEGATED}|멈추고|멈춰|"
+    rf"(?:제외{_NOT_NEGATED}|멈추고|멈춰|{_DEFER_KO}|"
     r"(?:생략|보류|중지|중단|취소|그만(?:\s*(?:검토|검증|실행))?)(?:해|하(?:고|되|자|세요)|합니다|(?=$|[.,!?;(])))"
 )
 _EXCLUDE = re.compile(
@@ -96,7 +111,7 @@ _ACTION = rf"(?:use|modify|run|touch|{_WORK_VERB})"
 _CUE_VERB = re.compile(_ACTION + r" ")
 _EXCLUDE_PREFIX = re.compile(
     rf"\b(?:{_AFFIRMATIVE}(?:exclude|skip(?: checks? for)?|keep|preserve|"
-    rf"(?P<pause>{_STOP_ACTION}))|"
+    rf"(?P<pause>{_STOP_ACTION})|(?P<defer>{_DEFER_ACTION}))|"
     r"without(?: changing| modifying| touching| reviewing| using)?|no|show(?: me)?|display|"
     r"what is|(?:explain|define) the term|the definition of|"
     rf"(?P<negative>{_DO_NOT}) {_ACTION}(?: or {_ACTION})?) {_MODIFIERS}"
@@ -127,6 +142,8 @@ def _excluded(text: str, start: int, end: int) -> bool:
     target = verb.end() if verb else start
     for before in _EXCLUDE_PREFIX.finditer(text, max(0, start - 192), target):
         if before["pause"] and _CONDITION.match(text, end):
+            continue
+        if before["defer"] and _DEFER_CONDITION.match(text, end):
             continue
         if before.end() in (start, target):
             return True
@@ -190,16 +207,24 @@ def select_techniques(
         return []
     if _STOP_ONLY.fullmatch(text) and not _WORK.search(text) and not _CONDITION.search(text):
         return []
+    # Do not let older mission fields trigger a review for a postponed task.
+    # Still score explicit requests, even if a second verb is missing from _WORK.
+    deferred = _DEFER_ONLY.fullmatch(text) if field_match is not None else None
+    if deferred:
+        topic = deferred["en"] or deferred["ko"]
+        if not _WORK.search(topic) and not _DEFER_CONDITION.search(topic):
+            field_match = None
     rules = tuple(map(_normalized, constraints))
     if any(_SKIP.search(rule) for rule in rules):
         return []
     goals = tuple(map(_normalized, non_goals))
     matches = []
-    question = _ASK_TERM.fullmatch(text)
+    exact = _ASK_TERM.fullmatch(text) or _POSTPONE_REQUEST.fullmatch(text)
+    topic = next(filter(None, exact.groups())) if exact else None
     for item in techniques:
-        # Only an exact definition question suppresses unrelated field
-        # suggestions. "What is wrong with the backtest?" still needs work.
-        if question and any(_normalized(alias) == question[1] for alias in [item.term, *item.cues.split("|")]):
+        # "What is wrong with the backtest?" and "review the backtest and
+        # report later" still need work. Only suppress an exact topic.
+        if topic and any(_normalized(alias) == topic for alias in [item.term, *item.cues.split("|")]):
             return []
         score = _score(text, item)
         if score < 0 or (not score and (field_match is None or not field_match(item))):
