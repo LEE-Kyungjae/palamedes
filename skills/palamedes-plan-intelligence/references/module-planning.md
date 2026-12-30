@@ -45,6 +45,8 @@ Use this example only when both source domains and the calculation may be shared
 - Quant replays a comparison with `quant-verify`, exports the ordered pair as `pair.json` and checks `calculation.json` with `--evidence pair.json --context-file calculation.json`. Receive the resulting `quant-check.json` through a trusted channel. The binding checks consistency and cannot authenticate the sender.
 - DataGround uses `storage-verify` at the approved cutoff to export `storage.json`. The observation covers inventory counts. It does not establish that any specific file is valid. Keep raw captures and the private reports with their producers.
 
+Check that all three commands support `--require-evidence-check`. This example requires storage counts on every direct collection receipt. For a task that also needs the registered fields checked against the original JSON row, allow only Quant 3 and add `--require-evidence-check quant registered_fields_at_stored_record_index`. Confirm that each Quant input qualifies before generation. A policy change requires a fresh preview.
+
 Run the following in a dedicated shell. The positional arguments hold the shared evidence settings for all three commands. Start with a fresh directory for each attempt so redirections cannot replace earlier results.
 
 ```sh
@@ -52,7 +54,7 @@ binding="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["context_bin
 set -- --mission mission.json --evidence pair.json --evidence storage.json \
   --context-file calculation.json --expect-context-binding "$binding" \
   --evidence-from quant 2 --evidence-from quant 3 --evidence-from collection storage-reconciliation/1 \
-  --require-evidence-domain quant --require-evidence-domain collection
+  --require-evidence-domain quant --require-evidence-check collection storage_reconciliation_counts
 python3 -m palamedes prompt-preview "$@" --expert-domain quant --expert-domain collection \
   --expert-candidate-limit 6 --expert-term-limit 3 --expert-depth 2 --max-calls 9 \
   --planning-stage direction > preview.json
@@ -75,13 +77,17 @@ To resume, keep the same provider and model. Add `--resume-review` with the same
 
 ## Verify offline
 
-Keep the preview you checked. For a resumed run, use its new preview and matching output files. Check that `planning-verify --help` lists `--expect-preview` before relying on this comparison.
+Keep the preview you checked. For a resumed run, use its new preview and matching output files. Check that `planning-verify --help` lists `--expect-preview` and `--evidence-summary` before relying on this comparison.
 
 ```sh
 python3 -m palamedes planning-verify "$@" --generation generation.json --receipt receipt.json \
-  --expect-preview preview.json --review-summary
+  --expect-preview preview.json --review-summary --evidence-summary
 ```
 
 Confirm `valid`, `preview_checked`, `inputs_checked`, `context_checked`, `evidence_checked`, `context_binding_checked` and `source_policy_checked` for this example. Earlier generations without `planning_preview_id` cannot confirm a preview match. Preserve those records and state which checks were possible.
+
+Read `evidence_summary.direct_sources` in citation order. Expect two Quant rows followed by the collection counts. Compare each producer's `input_checks` with the `required_checks` for that source. An empty list of recorded checks supplies no evidence of a check. The verifier does not reopen source files. Ask the producer to rerun its checks when the decision depends on the current source.
+
+When a review reports `token_bounds`, distinguish the minimum consumption from the subtotal of fully reported calls. Keep the total unknown if any call lacks a total. Separate new and reused calls.
 
 Distinguish selected and omitted techniques, reused and fresh calls, and missing token reports. Check the claims against the originals. Explain the two dates, values, unit, cutoff, difference and limitations separately from the quoted observations. Check the host's decision and `assessment_rechecked` before reporting acceptance. If no host decision is present, report structural validation only. Judge quality against the user's decision criteria and actual evidence.

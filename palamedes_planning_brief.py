@@ -605,7 +605,7 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
                                expected_context_binding: Optional[str] = None,
                                expected_preview: Optional[dict] = None,
                                expected_evidence: Optional[Union[Outcome, Observation, ObservationSet]] = None,
-                               include_review_summary: bool = False):
+                               include_review_summary: bool = False, include_evidence_summary: bool = False):
     """Replay locally. Supply the original evidence to check it before host assessment."""
     if type(include_review_summary) is not bool:
         raise ValueError("Expected a boolean review summary option")
@@ -624,8 +624,10 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
         if "source_observations" in sources:
             raise ValueError("Unexpected source_observations on a single-parent receipt")
         items = list(sources.values())
-    verify_parent_observations(chain, receipt_id, items, source_policy=source_policy,
-                               expected_evidence=expected_evidence)
+    evidence_summary = verify_parent_observations(
+        chain, receipt_id, items, source_policy=source_policy, expected_evidence=expected_evidence,
+        include_evidence_summary=include_evidence_summary,
+    )
     if expected_context_binding is not None:
         if mission_record is None:
             raise ValueError("Rechecking a context binding requires the original mission")
@@ -681,6 +683,8 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
         report["preview_checked"] = True
     if expected_evidence is not None:
         report["evidence_checked"] = True
+    if evidence_summary is not None:
+        report["evidence_summary"] = evidence_summary
     if include_review_summary:
         report["review_summary"] = _planning_review_summary(generation, receipt, review)
     return report
@@ -822,6 +826,7 @@ def cmd_planning_verify(args: Any) -> None:
         _read_object(args.generation), summary.get("receipt"), summary.get("receipt_id"),
         parents=summary.get("parents", ()), mission_record=_read_planning_mission(args),
         include_review_summary=getattr(args, "review_summary", False),
+        include_evidence_summary=getattr(args, "evidence_summary", False),
         expected_preview=_read_object(expected) if expected is not None else None,
         expected_evidence=evidence,
         expected_context_binding=getattr(args, "expect_context_binding", None),

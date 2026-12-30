@@ -102,6 +102,11 @@ class PlanningSkillTests(unittest.TestCase):
         self.assertEqual(commands, ["prompt-preview"] * 4 + ["planning-brief", "planning-verify"])
         self.assertEqual(len(list((root / "review").glob("*.json"))), 5)
         self.assertEqual(data["review_summary"]["selected_terms"], terms[3:])
+        sources = data["evidence_summary"]["direct_sources"]
+        self.assertEqual([item["domain"] for item in sources], ["quant", "quant", "collection"])
+        self.assertEqual([item["required_checks"] for item in sources], [[], [], ["storage_reconciliation_counts"]])
+        self.assertEqual(sources[-1]["input_checks"], ["storage_reconciliation_counts", "storage_assessment_at_cutoff"])
+        self.assertFalse(data["evidence_summary"]["producer_checks_repeated"])
         self.assertEqual(data["call_count"], 7)
         self.assertFalse(data["execution_authority_issued"])
         for key in ("valid", "preview_checked", "inputs_checked", "context_checked", "evidence_checked",

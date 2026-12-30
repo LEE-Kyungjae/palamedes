@@ -299,6 +299,32 @@ policy = SourcePolicy(
 정책과 지문을 유지합니다. 검증할 때는 저장된 실행 기록을 대조합니다.
 현재 파일의 내용이 필요한 경우 수집 호스트에서 다시 확인하세요.
 
+### 인용한 근거별 검사 확인하기
+
+같은 관측값을 인용한 두 기획도 근거에 남은 검사가 다를 수 있습니다.
+`planning-verify`에 `--evidence-summary`를 추가하면 검증에 성공한 뒤
+`evidence_summary.direct_sources`에 인용 순서대로 모듈과 버전, 검사 이름이 나옵니다.
+생성 당시 미리보기를 썼다면 같은 파일을 `--expect-preview`로 지정하세요.
+
+```sh
+python3 palamedes.py planning-verify --mission mission.json --generation generation.json \
+  --receipt receipt.json --evidence row.json --evidence-from quant 3 \
+  --require-evidence-check quant registered_fields_at_stored_record_index --evidence-summary
+```
+
+- `input_checks`는 생산자가 기록한 검사 목록입니다. 빈 목록이면 확인할 수 있는 검사 이름이 없습니다.
+- `required_checks`는 이번에 해당 모듈에 요구한 검사입니다. 위 명령은 원본 행 대조를 요구합니다.
+  파일 검사만 기록돼 있으면 검증이 실패하고 요약도 출력하지 않습니다.
+- `ancestor_count`는 직접 인용한 기록을 뺀 상위 기록 수입니다. 여러 근거가 공유해도 한 번만 셉니다.
+- `supplied_evidence_checked`는 별도로 제공한 근거와 대조했는지,
+  `source_policy_checked`는 출처 조건을 검사했는지 나타냅니다.
+  생산자의 검사를 다시 실행하지 않으므로 `producer_checks_repeated`는 `false`입니다.
+
+공통 코어의 `verify_parent_observations`에 `include_evidence_summary=True`를 넘기면
+같은 요약을 반환합니다. 기본 반환값은 `None`입니다. 기획의 `verify_planning_generation`은
+이 옵션을 켤 때만 결과에 `evidence_summary`를 추가합니다. 관측값 원문과 식별자는
+요약에서 제외합니다. 공유 전에 모듈명과 버전, 검사 이름의 공유 범위도 확인하세요.
+
 ### 기획 입력과 실행 가능성 다시 확인하기
 
 기획할 때 `--context-file`을 썼다면 재검증할 때도 같은 파일을 지정하세요.

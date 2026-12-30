@@ -96,14 +96,23 @@ class StoredArtifactHostTests(unittest.TestCase):
         receipt = self.records[-1]
         report = verify_planning_generation(generation, receipt, fingerprint(receipt), parents=self.records[:-1],
                                             mission_record=mission, expected_evidence=outcome,
-                                            source_policy=source_policy)
+                                            source_policy=source_policy, include_evidence_summary=True)
         self.assertTrue(report["evidence_checked"])
+        summary = report["evidence_summary"]
+        self.assertEqual(summary["ancestor_count"], 1)
+        self.assertTrue(summary["supplied_evidence_checked"])
+        self.assertFalse(summary["producer_checks_repeated"])
+        self.assertEqual(summary["direct_sources"], [{
+            "domain": "quant", "version": "3", "input_checks": outcome.receipt["input_checks"],
+            "required_checks": ["registered_fields_at_stored_record_index"] if source_policy else [],
+        }])
+        self.assertNotIn(self.raw["claim"], str(summary))
         if source_policy is not None:
             self.assertTrue(report["source_policy_checked"])
         self.assertEqual(report["domains"], ["collection", "quant", "planning"])
         self.assertEqual(self.calls, ["quant"])
         self.assertEqual(outcome.output["collected_at"], "2026-01-01T05:00:00Z")
-        public = str([packet, self.records, generation, provider.inputs])
+        public = str([packet, self.records, generation, provider.inputs, summary])
         for excluded in ("private-marker", self.path.name, "storage_uri", "content_preview", "value_preview"):
             self.assertNotIn(excluded, public)
         self.assertIn(self.raw["claim"], public)
