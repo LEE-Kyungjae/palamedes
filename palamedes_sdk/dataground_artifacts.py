@@ -20,6 +20,75 @@ _FIELDS = "registered_fields_at_stored_record_index"
 _DELIVERY = ("transfer_status", "metadata_committed_at", "uploaded_at", "size_bytes", "file_name")
 
 
+class StoredArtifactError(ValueError):
+    """Reader refusal. The host sees a fixed reason, the receipt only the exception type."""
+
+    def __init__(self, reason: str, message: str):
+        super().__init__(reason, message)
+        self.reason = reason
+
+    def __str__(self):
+        return f"{self.args[1]} ({self.reason})"
+
+
+class StoredFileMissing(StoredArtifactError):
+    """The host could not find the registered file."""
+
+
+class StorageUnavailable(StoredArtifactError):
+    """Storage access was unavailable or not permitted."""
+
+
+class StoredReadLimitExceeded(StoredArtifactError):
+    """The host's time or size budget was exhausted."""
+
+
+class StoredBytesMismatch(StoredArtifactError):
+    """The file failed the comparison or changed during verification."""
+
+
+class StoredJSONUnavailable(StoredArtifactError):
+    """The reader could not inspect the registered JSON record."""
+
+
+class StoredJSONMismatch(StoredArtifactError):
+    """A registered field is absent or does not match the curated value."""
+
+
+class InvalidStoredReport(StoredArtifactError):
+    """The reader returned incomplete, inconsistent or unrecognized evidence."""
+
+
+_BYTE_FAILURES = {
+    "missing": StoredFileMissing,
+    "storage_unavailable_or_not_allowed": StorageUnavailable,
+    "size_limit_exceeded": StoredReadLimitExceeded,
+    "time_limit_exceeded": StoredReadLimitExceeded,
+    "changed_during_read": StoredBytesMismatch,
+    "mismatch": StoredBytesMismatch,
+    "metadata_incomplete": InvalidStoredReport,
+}
+_JSON_FAILURES = {
+    "resource_limits_unavailable": StoredJSONUnavailable,
+    "json_preview_resource_limit_or_parse_error": StoredJSONUnavailable,
+    "json_preview_size_limit": StoredReadLimitExceeded,
+    "json_record_index_not_available": StoredJSONUnavailable,
+    "json_bytes_changed_after_verification": StoredBytesMismatch,
+}
+
+
+def _byte_failure(report):
+    message = "Stored bytes could not be verified against the delivery manifest"
+    if isinstance(report, dict) and report.get("scope") == _BYTES:
+        status = report.get("status")
+        # DataGround may hit the deadline between verifying bytes and inspecting fields.
+        verified = report.get("verified")
+        if (type(status) is str and status in _BYTE_FAILURES
+                and (verified is False or (verified is True and status == "time_limit_exceeded"))):
+            return _BYTE_FAILURES[status](status, message)
+    return InvalidStoredReport("invalid_bytes_report", message)
+
+
 def _mime(item):
     values = {item[k].split(";", 1)[0].strip().lower() for k in ("content_type", "mime_type")
               if isinstance(item.get(k), str) and item[k].strip()}
@@ -108,16 +177,29 @@ def _field_selection(select_fields, row, index):
 
 
 def _check_json(report, selection):
+    unavailable = "Stored JSON fields unavailable or incomplete"
+    if isinstance(report, dict) and report.get("status") == "unavailable" and "fields" not in report:
+        reason = report.get("reason")
+        if type(reason) is str and reason in _JSON_FAILURES:
+            raise _JSON_FAILURES[reason](reason, unavailable)
     fields = report.get("fields") if isinstance(report, dict) else None
     if (not isinstance(fields, list) or len(fields) != len(selection["fields"])
             or report.get("status") != "available" or report.get("scope") != _FIELDS
             or type(report.get("record_index")) is not int or report["record_index"] != selection["record_index"]):
-        raise ValueError("Stored JSON fields unavailable or incomplete")
+        raise InvalidStoredReport("invalid_json_report", unavailable)
+    mismatch = None
     for actual, expected in zip(fields, selection["fields"]):
         if (not isinstance(actual, dict) or actual.get("name") != expected["name"]
-                or actual.get("path") != expected["path"] or actual.get("status") != "available"
-                or actual.get("matches_staging_value") is not True):
-            raise ValueError("Stored JSON field does not match the curated row")
+                or actual.get("path") != expected["path"]):
+            raise InvalidStoredReport("invalid_json_report", unavailable)
+        if actual.get("status") == "missing" and "matches_staging_value" not in actual:
+            mismatch = "json_field_missing"
+        elif actual.get("status") != "available" or type(actual.get("matches_staging_value")) is not bool:
+            raise InvalidStoredReport("invalid_json_report", unavailable)
+        elif not actual["matches_staging_value"] and mismatch is None:
+            mismatch = "json_value_mismatch"
+    if mismatch:
+        raise StoredJSONMismatch(mismatch, "Stored JSON field does not match the curated row")
 
 
 def valid_stored_checks(names) -> bool:
@@ -152,7 +234,7 @@ class StoredArtifactCheck:
                        for k in ("expected_size_bytes", "size_bytes"))
                 or any(result.get(k) != checksum for k in ("expected_sha256", "sha256"))
                 or result.get("is_pdf") is not pdf or (pdf and result.get("pdf_header_valid") is not True)):
-            raise ValueError("Stored bytes could not be verified against the delivery manifest")
+            raise _byte_failure(result)
         if selection:
             _check_json(result.get("json_field_evidence"), selection)
             return InputChecks((_BYTES, _FIELDS))
