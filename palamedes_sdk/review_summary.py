@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from typing import Optional
 
 from .expert_prompt import SelectionContext
 from .expert_review import verify_module_prompt
@@ -34,15 +35,19 @@ def _summary(domain, version, candidates, applied, stages, review):
 
 def summarize_module_prompt(
     module, request: str, packet: dict, *, selection: SelectionContext = SelectionContext(), outcome=None,
+    expected_preview: Optional[dict] = None,
 ) -> dict:
     """Replay a module prompt and optionally check which result used it.
 
     Generic review packets record the protocol steps. They do not record provider usage or retries.
     """
     saved = deepcopy(packet)
-    applied = verify_module_prompt(module, request, saved, selection=selection, outcome=outcome)
+    applied = verify_module_prompt(module, request, saved, selection=selection, outcome=outcome,
+                                   expected_preview=expected_preview)
     candidates = [item["term"] for item in saved["guidance"]["techniques"]]
     summary = _summary(module.domain, module.version, candidates, applied, saved["stages"], saved["review"])
+    if expected_preview is not None:
+        summary["preview_checked"] = True
     return dict(summary, outcome_checked=outcome is not None)
 
 

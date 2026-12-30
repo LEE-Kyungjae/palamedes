@@ -623,18 +623,29 @@ preview = preview_module_prompt(module, request, depth=2, max_calls=6)
 packet = prepare_module_prompt(module, request, invoke, depth=2, max_calls=6,
                                expected_preview=preview, checkpoint=saved.append)
 outcome = run_module(module, request, {"capture": capture, "artifact": artifact},
-                     record=receipts.append, prepared_prompt=packet)
-if packet is not None:
-    verify_module_prompt(module, request, packet, outcome=outcome)
+                     record=receipts.append, prepared_prompt=packet, expected_preview=preview)
+verify_module_prompt(module, request, packet, expected_preview=preview, outcome=outcome)
 ```
 
-수집과 Quant의 `expected_preview`는 검토 전에 요청, 기법과 호출 한도를 대조합니다.
-호스트가 후속 호출을 예약했다면 두 함수에 같은 `reserved_calls`를 지정하세요.
-재개용 미리보기는 같은 체크포인트가 필요합니다. 실제 실행에서 어떤 검토 결과를
-사용했는지는 `verify_module_prompt`에 `outcome`을 넘겨 확인합니다.
+수집과 Quant 호스트는 실행 전에 합의한 미리보기를 별도로 보관합니다.
+`prepare_module_prompt`는 검토 전에 요청, 기법과 호출 한도를 대조합니다.
+후속 호출을 예약했다면 미리보기와 검토에 같은 `reserved_calls`를 지정하세요.
 
-기법이 일치하지 않거나 깊이가 0이면 검토 호출 없이 `None`을 반환합니다. 로컬 기법도
-끄려면 `run_module`에 `enabled=False`를 지정합니다. 검토 입력에는 요청문과 기법,
+`run_module`에 `expected_preview`를 넘기면 검토본이 필요합니다. 호스트의 입력 검사나
+원본 읽기에 앞서 검토 단계와 응답을 재검사합니다. 검토 4회와 예약 2회로 한도 6회를
+채웠다면 보정과 재검사까지 거친 검토본은 거절합니다. 재개용 미리보기는 해당
+체크포인트까지의 입력과 응답도 일치해야 합니다. 이 검사는 재시도 비용이나 실제
+재개 시각을 확인하지 않습니다.
+
+검사를 통과하면 실행 기록에 미리보기 지문 `module_preview_id`가 남습니다.
+이 필드를 허용하는 버전으로 수신 측 SDK를 먼저 갱신하세요. 기존 기록은 미리보기
+없이 계속 확인할 수 있습니다. `verify_module_prompt`나 `summarize_module_prompt`에
+미리보기만 넘기면 검토본과의 일치를 확인합니다. `outcome`까지 넘기면 실행 기록의
+두 지문도 확인합니다. 요약에서는 `preview_checked`와 `outcome_checked`를 함께 보세요.
+
+기법이 일치하지 않거나 깊이가 0이면 검토 호출 없이 `None`을 반환합니다.
+검토를 생략하기로 한 요청은 `run_module`에서 검토본과 미리보기를 둘 다 생략합니다.
+로컬 기법도 끄려면 `enabled=False`를 지정합니다. 검토 입력에는 요청문과 기법,
 필요한 앞 단계 응답만 들어갑니다. 수집과 Quant의 검증 기준은 그대로 적용됩니다.
 단계별 기록을 보존한 호스트는 같은 검토에 `resume=saved[-1]`을 사용할 수 있습니다.
 `review_call_budget(guidance, depth=2)`의 `minimum`과 `with_repair`는 각각

@@ -278,8 +278,47 @@ def prepare_module_prompt(
     return {"contract": _PACKET, **scope, "guidance": guidance, **result}
 
 
+def _check_module_preview(module, request, packet, selection, expected):
+    """Check the already replayed review against the receiving host's policy."""
+    expected = _snapshot(expected)
+    calls = expected.get("calls") if isinstance(expected, dict) else None
+    if not isinstance(calls, dict):
+        raise ValueError("Invalid expected preview")
+    review = packet["review"]
+    options = dict(depth=review["depth"], term_limit=review.get("term_limit"),
+                   diagnostic=review.get("diagnostic", False), full=review.get("full", False),
+                   reserved_calls=calls.get("reserved"), max_calls=calls.get("max_calls"))
+    actual = preview_module_prompt(module, request, selection=selection, **options)
+    # A repair may have been optional at preview time but already used by this packet.
+    limit = actual["calls"]["max_calls"]
+    if limit is not None and len(review["calls"]) + actual["calls"]["reserved"] > limit:
+        raise ValueError("Reviewed prompt exceeds the expected preview call budget")
+
+    if "review_resume" in expected:
+        # Reconstruct the prefix from the responses, including the versioned module
+        # scope and stage inputs. A matching stage count alone says nothing about them.
+        resume = expected["review_resume"]
+        if not isinstance(resume, dict):
+            raise ValueError("Invalid expected preview checkpoint")
+        matched = None
+
+        def capture(state):
+            nonlocal matched
+            if state["checkpoint_id"] == resume.get("checkpoint_id"):
+                matched = state
+
+        scope = _module_scope(module)
+        run_prompt_review(request, packet["guidance"], lambda stage, _: packet["stages"][stage],
+                          checkpoint=capture, scope=scope, **options)
+        if matched is None:
+            raise ValueError("Reviewed prompt lacks the expected preview checkpoint")
+        actual = _preview_resume(actual, request, matched, scope)
+    return _require_preview(expected, actual)
+
+
 def verify_module_prompt(
     module, request: str, packet: dict, *, selection: SelectionContext = SelectionContext(), outcome=None,
+    expected_preview: Optional[dict] = None,
 ) -> dict:
     """Reconstruct the advice and stage inputs locally. Return only what execution needs."""
     packet = _snapshot(packet)
@@ -291,9 +330,13 @@ def verify_module_prompt(
             or fingerprint(packet["guidance"]) != fingerprint(guidance)):
         raise ValueError("Reviewed prompt does not match this module and request")
     verify_refinement(guidance, packet["stages"], packet["review"], packet["prompt"], request=request)
+    if expected_preview is not None:
+        preview_id = _check_module_preview(module, request, packet, selection, expected_preview)
     if outcome is not None:
         outcome.checked_output(module.domain)
         receipt = outcome.receipt
+        if expected_preview is not None and receipt.get("module_preview_id") != preview_id:
+            raise ValueError("Module receipt does not match the expected preview")
         if (receipt.get("version") != module.version or receipt.get("request_id") != fingerprint(request)
                 or receipt.get("guidance_id") != fingerprint(guidance)
                 or receipt.get("module_prompt_id") != fingerprint(packet)

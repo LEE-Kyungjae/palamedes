@@ -655,19 +655,32 @@ preview = preview_module_prompt(module, request, depth=2, max_calls=6)
 packet = prepare_module_prompt(module, request, invoke, depth=2, max_calls=6,
                                expected_preview=preview, checkpoint=saved.append)
 outcome = run_module(module, request, {"capture": capture, "artifact": artifact},
-                     record=receipts.append, prepared_prompt=packet)
-if packet is not None:
-    verify_module_prompt(module, request, packet, outcome=outcome)
+                     record=receipts.append, prepared_prompt=packet, expected_preview=preview)
+verify_module_prompt(module, request, packet, expected_preview=preview, outcome=outcome)
 ```
 
-For collection and Quant, `expected_preview` checks the request, guidance and
-budget before review. Pass the same `reserved_calls` to both functions if the
-host reserves calls for later work. A resume preview requires the same
-checkpoint. Pass the outcome to `verify_module_prompt` to check which review
-packet the module used.
+Collection and Quant hosts keep their own copy of the agreed preview.
+`prepare_module_prompt` checks the request, guidance and budget before review.
+If the host reserves calls for later work, pass the same `reserved_calls` when
+previewing and preparing the prompt.
 
-Depth 0 or no matching technique returns `None` without provider calls. To
-disable local guidance too, pass `enabled=False` to `run_module`. Review calls
+Passing `expected_preview` to `run_module` requires a reviewed packet. The SDK
+replays the stages before host input checks or file reads. With six calls
+allowed and two reserved, a four-stage review fits. A repair and recheck
+would exceed the limit. A resume preview also requires the exact inputs and
+responses through the checkpoint. This check cannot establish retry costs
+or when the host resumed.
+
+A successful check adds `module_preview_id` to the receipt. Upgrade downstream
+SDKs to accept this field before enabling the check. Older receipts still
+verify without a preview. With just the preview and packet, `verify_module_prompt`
+and `summarize_module_prompt` check compatibility. Pass `outcome` too to match
+both fingerprints on the execution receipt. Look for both `preview_checked`
+and `outcome_checked` in the summary.
+
+Depth 0 or no matching technique returns `None` without provider calls. If the
+host chose to skip review, omit both packet and preview from `run_module`.
+To disable local guidance too, pass `enabled=False`. Review calls
 receive only the request, guidance and required earlier responses. Collection
 and Quant still apply their own checks. A host that retains checkpoints can pass
 `resume=saved[-1]` to the same review. `review_call_budget(guidance, depth=2)`

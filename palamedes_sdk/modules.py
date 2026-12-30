@@ -23,7 +23,7 @@ OBSERVATIONS_CONTRACT = "palamedes-observations/1"
 _RECEIPT_FIELDS = frozenset({
     "contract", "domain", "version", "parent_id", "parent_ids", "execution_authority_issued",
     "request_id", "input_id", "guidance_id", "terms", "status", "output_id", "evidence_ids",
-    "module_prompt_id", "input_checks", "observation_fields", "observation_id",
+    "module_prompt_id", "module_preview_id", "input_checks", "observation_fields", "observation_id",
 })
 
 
@@ -98,6 +98,9 @@ def _valid_receipt_metadata(receipt):
         if not isinstance(checks, list) or not _check_names(checks):
             return False
     if "module_prompt_id" in receipt and not _fingerprint_id(receipt["module_prompt_id"]):
+        return False
+    if "module_preview_id" in receipt and (
+            "module_prompt_id" not in receipt or not _fingerprint_id(receipt["module_preview_id"])):
         return False
     if "observation_fields" not in receipt:
         return "observation_id" not in receipt
@@ -423,6 +426,7 @@ def prepare_observation_inputs(
 
 def run_module(module: Module, request: str, inputs: dict, *,
                prepared_prompt: Optional[dict] = None,
+               expected_preview: Optional[dict] = None,
                selection: SelectionContext = SelectionContext(),
                record: Recorder, enabled: bool = True,
                parent: Optional[Union[Outcome, Observation, ObservationSet]] = None) -> Outcome:
@@ -442,16 +446,21 @@ def run_module(module: Module, request: str, inputs: dict, *,
             consumes_observation=module.consumes_observation,
             consumes_observation_set=module.consumes_observation_set, source_policy=module.source_policy,
         )
-        if module.check_parent is not None:
-            verdict = module.check_parent(deepcopy(parent.receipt), deepcopy(snapshot["upstream"]))
-            if verdict is not None and verdict is not True:
-                raise ValueError("Module parent rejected")
+        if expected_preview is not None and prepared_prompt is None:
+            raise ValueError("An expected preview requires a reviewed prompt")
         if prepared_prompt is not None:
             if not enabled:
                 raise ValueError("Cannot use a reviewed prompt when guidance is disabled")
             prepared = deepcopy(prepared_prompt)
-            reviewed = verify_module_prompt(module, request, prepared, selection=selection)
+            expected = deepcopy(expected_preview)
+            reviewed = verify_module_prompt(module, request, prepared, selection=selection, expected_preview=expected)
             receipt["module_prompt_id"] = fingerprint(prepared)
+            if expected is not None:
+                receipt["module_preview_id"] = fingerprint(expected)
+        if module.check_parent is not None:
+            verdict = module.check_parent(deepcopy(parent.receipt), deepcopy(snapshot["upstream"]))
+            if verdict is not None and verdict is not True:
+                raise ValueError("Module parent rejected")
         if module.check_input is not None:
             verdict = module.check_input(deepcopy(snapshot))
             if isinstance(verdict, InputChecks):
