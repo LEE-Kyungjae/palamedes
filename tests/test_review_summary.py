@@ -99,6 +99,28 @@ class ReviewSummaryTests(unittest.TestCase):
         self.assertNotIn("max_calls", summary)
         self.assertFalse(summary["stage_fingerprints_checked"])
 
+    def test_partial_usage_on_resumed_planning_steps(self):
+        provider, checkpoints = NarrowingProvider(), []
+        provider.last_usage = {"prompt_tokens": 3, "cached_input_tokens": 2, "private-token": 90}
+        generate_planning_brief(self.mission, provider, expert_depth=2, review_checkpoint=checkpoints.append,
+                                **self.settings)
+        for count, checkpoint in enumerate(checkpoints, 1):
+            with self.subTest(prefix=count):
+                provider = NarrowingProvider()
+                provider.last_usage = {"completion_tokens": 4}
+                result = generate_planning_brief(self.mission, provider, expert_depth=2,
+                                                 resume_review=saved(checkpoint), **self.settings)
+                original = deepcopy(result)
+                summary = self.verify(result)["review_summary"]
+                self.assertEqual(summary["token_bounds"], {
+                    "new": dict(lower_bound_tokens=4 * (6 - count), partial_calls=6 - count, missing_calls=0),
+                    "reused": dict(lower_bound_tokens=3 * count, partial_calls=count, missing_calls=0),
+                })
+                self.assertIsNone(summary["new"]["total_tokens"])
+                self.assertIsNone(summary["reused"]["total_tokens"])
+                self.assertNotIn("private-token", json.dumps(summary))
+                self.assertEqual(result, original)
+
     def test_combined_provider_counts_and_missing_totals_are_distinct(self):
         usage = [
             {"input_tokens": 3, "output_tokens": 4, "cached_input_tokens": 3},
@@ -113,6 +135,8 @@ class ReviewSummaryTests(unittest.TestCase):
         summary = self.verify(original)["review_summary"]
         self.assertEqual([c["total_tokens"] for c in summary["calls"]], [7, 5, 11, 0, None, None])
         self.assertEqual(summary["new"], dict(calls=6, unreported_calls=2, known_tokens=23, total_tokens=None))
+        self.assertEqual(summary["token_bounds"]["new"],
+                         dict(lower_bound_tokens=27, partial_calls=1, missing_calls=1))
         self.assertNotIn("private-token", json.dumps(summary))
         for invalid in (1, None, "false", {}):
             with self.assertRaises(ValueError):

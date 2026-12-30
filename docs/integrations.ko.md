@@ -796,9 +796,20 @@ python3 palamedes.py planning-verify --generation generation.json \
 * `calls`는 검토부터 기획 초안과 수정까지 실행 순서대로 표시합니다. 예를 들어
   `call_count`가 9이고 `reused.calls`가 7이면 이번에 호출한 횟수는 `new.calls`의 2입니다.
   `reviewed`가 거짓이면 기법을 로컬에서 골랐더라도 모델 검토를 거치지 않았습니다.
-* `new`와 `reused`의 `known_tokens`는 사용량을 확인한 단계의 소계입니다. 합계가
-  없으면 입력과 출력 토큰을 더합니다. 한 단계라도 계산할 수 없으면 해당 그룹의
-  `total_tokens`는 `null`입니다. 응답 없이 중단한 시도의 사용량은 확인할 수 없습니다.
+* `new`와 `reused`의 `known_tokens`는 합계를 아는 호출의 소계입니다.
+  제공자가 합계를 생략하면 같은 호출의 입력과 출력이 모두 있을 때만 더합니다.
+  합계를 모르는 호출 수는 `unreported_calls`에 표시합니다. 한 건이라도 있으면
+  해당 그룹의 `total_tokens`는 `null`입니다. 응답 없이 끝난 시도는 여기서 제외합니다.
+* 입력이나 출력 한쪽만 보고한 호출이 있으면 `token_bounds.new`와
+  `token_bounds.reused`에서 각 그룹의 최소 사용량을 확인할 수 있습니다.
+  `partial_calls`는 한쪽만 확인한 호출 수이고 `missing_calls`는 어느 쪽도 모르는
+  호출 수입니다. 두 값의 합은 해당 그룹의 `unreported_calls`와 같습니다.
+  `lower_bound_tokens`에는 한쪽만 확인한 수량도 더합니다. 호출이 없으면 0,
+  호출은 있지만 확인한 수량이 전혀 없으면 `null`입니다.
+
+예를 들어 네 호출의 보고가 각각 합계 7, 입력 3, 출력 4, 미보고라면
+`known_tokens`는 7이고 `lower_bound_tokens`는 14입니다. 다른 호출의 입력과
+출력을 합쳐 한 호출의 합계를 만들 수 없으므로 `total_tokens`는 `null`입니다.
 
 기획 결과와 검토 중단점에 저장하는 사용량은 `input_tokens`, `output_tokens`,
 `cached_input_tokens`, `total_tokens` 네 항목입니다. 0을 포함한 음이 아닌 정수만
@@ -855,6 +866,14 @@ summary = summarize_metered_review(module, item, expected_usage_id=usage_id)
 `new`와 `reused`는 검토를 통과한 단계별 응답을 셉니다. 기존 중단점에서 가져오거나
 사용량 없이 응답만 받은 단계도 횟수에는 포함하며, 토큰 수는 미확인으로 둡니다.
 한 번 검토한 요청을 여러 행에 적용해도 사용량은 한 번만 집계하세요.
+
+호스트의 비공개 사용량 기록과 중단점은 입력이나 출력 한쪽만 있는 호출을
+처음 저장할 때 각각 `palamedes-review-usage/2`와
+`palamedes-review-usage-checkpoint/2`를 사용합니다. 그 호출에는
+`total_tokens: null`과 함께 `input_tokens` 또는 `output_tokens` 한 항목만
+남깁니다. 나머지 기록은 버전 1을 유지합니다. 이전 기록에서 생략한 수량은
+복원할 수 없습니다. 버전 2를 읽거나 재개하는 호스트는 먼저 SDK를 갱신하세요.
+모듈 간에 전달하는 검토 결과에는 이 비공개 기록을 넣지 않습니다.
 
 ### 저장소 대조 결과를 기획 근거로 쓰기
 
