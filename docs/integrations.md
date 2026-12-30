@@ -962,6 +962,44 @@ when required. Pass the entitlement checker for the whole batch. A failed check
 stops processing and returns no batch. The host retains receipts already recorded.
 Each new call repeats the checks, including file access and license validity.
 
+### Counting a shared review once
+
+Use the metered provider from the usage example and the submission from the
+batch example. Save the pair `(batch_id, usage_id)` with the host's private run
+record. For later checks, read both IDs from that record.
+
+```python
+from palamedes_sdk.capture_batch import capture_batch_id, summarize_capture_review
+from palamedes_sdk.evidence_modules import collection_module
+
+collector = collection_module(verify_capture_artifact_link)
+request = "Source Capture"
+preview = preview_module_prompt(collector, request, depth=2, max_calls=6)
+review = prepare_metered_review(collector, request, invoke_with_usage, expected_preview=preview)
+usage_id = fingerprint(review.usage)
+batch = capture_batch_to_quant(
+    [item, item], cutoff=decision_time, verify_link=verify_capture_artifact_link,
+    from_capture=DataGroundEvidenceAdapter.from_capture, record=receipts.append,
+    stored_artifact=check, collection_review=review.review,
+)
+batch_id = capture_batch_id(batch)
+report = summarize_capture_review(
+    collector, review, batch, expected_batch_id=batch_id, expected_usage_id=usage_id,
+)
+assert (report["submissions"], report["unique_results"]) == (2, 1)
+```
+
+The batch ID covers submission order, retries and each distinct receipt chain.
+The summary verifies the Quant outputs and compares the selected host's receipts
+with the reviewed prompt and preview. The batch retains only the receipts for
+collection, so its report sets `outcome_checked=False`. To check a Quant review,
+pass it as `quant_review` and use its own module and usage ID.
+
+Two runs can produce identical receipts and different usage records. The host
+records which ones belong together. A replay cannot establish current file
+access, license validity or provider charges. Count `new` once per review, even
+if you reuse it across batches.
+
 ### Checking a licensed source
 
 Before conversion, the Quant module checks the selected artifact, row index,

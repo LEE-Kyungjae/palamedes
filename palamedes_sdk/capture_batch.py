@@ -8,10 +8,11 @@ from typing import Callable, Iterable, Optional
 
 from palamedes_observe import fingerprint
 
-from .evidence_modules import _collect_capture, _collection_step, _convert_capture, _quant_step
-from .expert_review import ModuleReview
-from .modules import Outcome, _check_data, verify_receipt_chain
+from .evidence_modules import _collect_capture, _collection_step, _convert_capture, _quant_step, verify_capture_versions
+from .expert_review import ModuleReview, _review_receipt_fields
+from .modules import Outcome, _check_data, _ids, verify_receipt_chain
 from .recording import Recorder, require_recorder
+from .review_usage import MeteredReview, summarize_metered_review
 
 
 @dataclass(frozen=True)
@@ -102,3 +103,66 @@ def capture_batch_to_quant(
         identities[key] = identity
         by_evidence[identity] = result, receipts[0]
     return CaptureBatch(tuple(identities[key] for key in order), by_evidence)
+
+
+def _check_capture_batch(batch, expected=None):
+    if (not isinstance(batch, CaptureBatch) or not isinstance(batch.evidence_ids, tuple)
+            or not _ids(batch.evidence_ids) or not isinstance(batch.by_evidence, dict)
+            or set(batch.evidence_ids) != set(batch.by_evidence)):
+        raise ValueError("Capture batch must have exactly one result per evidence ID")
+    tips, producer_scope = [], None
+    # Use the original submission order even when a store reorders the mapping.
+    for identity in dict.fromkeys(batch.evidence_ids):
+        pair = batch.by_evidence[identity]
+        if not isinstance(pair, tuple) or len(pair) != 2 or not isinstance(pair[0], Outcome):
+            raise ValueError("Expected a Quant outcome and a collection receipt")
+        result, source = pair
+        verify_receipt_chain([source, result.receipt], result.receipt_id)
+        verify_capture_versions(source, result.receipt)
+        # A single run sets up each host exactly once, before reading the first row.
+        scope = tuple((r["version"], r["request_id"], r["guidance_id"], r["terms"],
+                       r.get("module_prompt_id"), r.get("module_preview_id")) for r in (source, result.receipt))
+        if producer_scope is not None and scope != producer_scope:
+            raise ValueError("Different host versions or prompt settings within the capture batch")
+        producer_scope = scope
+        output = result.checked_output("quant")
+        metadata = output.get("metadata")
+        capture = output.get("raw_capture_id")
+        if (output.get("evidence_id") != identity or not isinstance(metadata, dict)
+                or result.receipt["evidence_ids"] != [identity, capture]
+                or source["evidence_ids"] != [capture, metadata.get("checksum")]):
+            raise ValueError("Capture batch result differs from its evidence or source")
+        if expected is not None:
+            receipt = source if expected["domain"] == "collection" else result.receipt
+            if any(receipt.get(key) != value for key, value in expected.items()):
+                raise ValueError("Every batch receipt must match the same reviewed prompt and preview")
+        tips.append(result.receipt_id)
+    return fingerprint({"contract": "palamedes-capture-batch/1", "evidence_ids": batch.evidence_ids,
+                        "quant_receipt_ids": tips})
+
+
+def capture_batch_id(batch: CaptureBatch) -> str:
+    """Check both receipts and each Quant output. Retain the ID at the trusted producer."""
+    return _check_capture_batch(deepcopy(batch))
+
+
+def summarize_capture_review(
+    module, metered: MeteredReview, batch: CaptureBatch, *, expected_batch_id: str, expected_usage_id: str,
+) -> dict:
+    """Count one host's review once, across all results and repeated submissions.
+
+    The batch retains source receipts but no private collection outputs. An ID
+    confirms a saved batch, not the host's current file access or source license.
+    """
+    if module.domain not in ("collection", "quant"):
+        raise ValueError("Expected a collection or Quant capture module")
+    saved = deepcopy(metered)
+    summary = summarize_metered_review(module, saved, expected_usage_id=expected_usage_id)
+    expected = _review_receipt_fields(module, saved.review.request, saved.review.packet)
+    expected["module_preview_id"] = saved.usage["module_preview_id"]
+    snapshot = deepcopy(batch)
+    if _check_capture_batch(snapshot, expected) != expected_batch_id:
+        raise ValueError("Capture batch differs from the trusted ID")
+    return dict(summary, outcome_checked=module.domain == "quant", batch_id_checked=True,
+                submissions=len(snapshot.evidence_ids), unique_results=len(snapshot.by_evidence),
+                receipts_checked=len(snapshot.by_evidence))

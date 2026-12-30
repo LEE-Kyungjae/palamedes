@@ -12,8 +12,15 @@ from capture_evidence_verifier import verify_capture_artifact_link
 from investment_intelligence.adapters.dataground import DataGroundEvidenceAdapter
 
 import integration_stored_capture
-from palamedes_sdk.capture_batch import CaptureSubmission, capture_batch_to_quant
+from palamedes_observe import fingerprint
+from palamedes_sdk.capture_batch import (
+    CaptureSubmission, capture_batch_id, capture_batch_to_quant, summarize_capture_review,
+)
 from palamedes_sdk.dataground_artifacts import StoredArtifactCheck
+from palamedes_sdk.evidence_modules import collection_module, quant_module
+from palamedes_sdk.expert_review import preview_module_prompt
+from palamedes_sdk.review_usage import ReviewResponse, prepare_metered_review
+from test_expert_review import StageProvider
 
 
 class CaptureBatchHostTests(unittest.TestCase):
@@ -48,7 +55,28 @@ class CaptureBatchHostTests(unittest.TestCase):
         link.assert_not_called()
         read.assert_not_called()
 
+        reviews = []
+        for module, request in ((collection_module(link), "Source Capture"),
+                                (quant_module(convert, stored_artifact=check), "Point-in-Time Analysis")):
+            provider = StageProvider()
+            preview = preview_module_prompt(module, request, depth=2)
+            metered = prepare_metered_review(
+                module, request, lambda stage, data: ReviewResponse(provider(stage, data), {"total_tokens": 3}),
+                expected_preview=preview,
+            )
+            reviews.append((module, metered, fingerprint(metered.usage), provider))
+            options[module.domain + "_review"] = metered.review
         batch = capture_batch_to_quant([entry, entry, entry], **options)
+        batch_id = capture_batch_id(batch)
+        for module, metered, usage_id, provider in reviews:
+            summary = summarize_capture_review(module, metered, batch, expected_batch_id=batch_id,
+                                               expected_usage_id=usage_id)
+            self.assertEqual((summary["submissions"], summary["unique_results"]), (3, 1))
+            self.assertEqual((summary["new"]["calls"], summary["new"]["total_tokens"]), (4, 12))
+            self.assertEqual(summary["review_stages"], provider.calls)
+            self.assertEqual(summary["outcome_checked"], module.domain == "quant")
+            self.assertNotIn(usage_id, str(host.records))
+            self.assertNotIn("private-marker", str(summary))
         (outcome, source), = batch.by_evidence.values()
         self.assertEqual(batch.evidence_ids, (outcome.output["evidence_id"],) * 3)
         self.assertEqual(host.records, [source, outcome.receipt])

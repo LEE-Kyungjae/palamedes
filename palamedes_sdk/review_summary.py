@@ -7,6 +7,7 @@ from typing import Optional
 
 from .expert_prompt import SelectionContext
 from .expert_review import verify_module_prompt
+from .token_usage import normalize_token_usage
 
 
 def _summary(domain, version, candidates, applied, stages, review):
@@ -62,8 +63,6 @@ def _token_counts(totals):
 
 def _planning_review_summary(generation, receipt, review):
     """Only called after the planning verifier has checked the result and usage records."""
-    from palamedes_chat import _normalize_token_usage
-
     applied = generation.get("expert_prompt", {})
     stages = generation.get("expert_stages", {})
     summary = _summary("planning", receipt["version"], receipt["terms"], applied, stages, review)
@@ -71,7 +70,7 @@ def _planning_review_summary(generation, receipt, review):
         settings = generation["planning_inputs"]
         summary.update(requested_depth=settings["expert_depth"], max_calls=settings["max_calls"])
     names = [*summary["review_stages"], "draft", "revision"]
-    totals = [_normalize_token_usage(item).get("total_tokens") for item in generation["provider_usage"]]
+    totals = [normalize_token_usage(item).get("total_tokens") for item in generation["provider_usage"]]
     reused = generation.get("review_resume", {}).get("reused_calls", 0)
     if len(names) != len(totals):
         raise ValueError("Planning usage differs from the reviewed stages")

@@ -14,6 +14,7 @@ from .expert_prompt import SelectionContext
 from .expert_review import ModuleReview, _snapshot, prepare_module_prompt
 from .recording import Recorder, require_recorder
 from .review_summary import _token_counts, summarize_module_prompt
+from .token_usage import normalize_token_usage
 
 _USAGE = "palamedes-review-usage/1"
 _SAVED = "palamedes-review-usage-checkpoint/1"
@@ -93,8 +94,6 @@ def prepare_metered_review(
     its fingerprint independently for resumption. Native checkpoints alone can be
     reused with unknown usage. Both require a preview made with the native prefix.
     """
-    from palamedes_chat import _normalize_token_usage
-
     preview = _snapshot(expected_preview)
     if (not isinstance(preview, dict) or not isinstance(preview.get("calls"), dict)
             or not preview.get("depth") or not preview.get("review_stages")):
@@ -108,7 +107,7 @@ def prepare_metered_review(
         total = None
         if isinstance(result, ReviewResponse):
             if isinstance(result.usage, dict):
-                total = _normalize_token_usage(result.usage).get("total_tokens")
+                total = normalize_token_usage(result.usage).get("total_tokens")
             result = result.output
         rows.append(dict(stage=stage, invocation_id=uuid4().hex, total_tokens=total))
         return result
