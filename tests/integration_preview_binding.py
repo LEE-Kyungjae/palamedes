@@ -34,18 +34,32 @@ class PreviewHostTests(unittest.TestCase):
             packet = prepare_module_prompt(module, request, sender, depth=2, max_calls=4, expected_preview=preview)
             self.assertEqual(sender.calls, preview["review_stages"])
             self.assertNotIn("private-marker", str([preview, sender.inputs]))
-            return packet
+            return packet, preview
 
-        first, second = review(collection, collect), review(quant, convert)
+        first, capture_preview = review(collection, collect)
+        second, convert_preview = review(quant, convert)
         source.link.assert_not_called()
         source.read.assert_not_called()
+        rejected = []
+        with self.assertRaisesRegex(ValueError, "expected preview"):
+            run_module(collection, collect, dict(capture=host.capture, artifact=host.artifact),
+                       record=rejected.append, prepared_prompt=first,
+                       expected_preview=preview_module_prompt(collection, collect, depth=4, full=True))
+        source.link.assert_not_called()
         records = []
         captured = run_module(collection, collect, dict(capture=host.capture, artifact=host.artifact),
-                              record=records.append, prepared_prompt=first)
-        verify_module_prompt(collection, collect, first, outcome=captured)
+                              record=records.append, prepared_prompt=first, expected_preview=capture_preview)
+        verify_module_prompt(collection, collect, first, expected_preview=capture_preview, outcome=captured)
+        with self.assertRaisesRegex(ValueError, "expected preview"):
+            run_module(quant, convert, dict(row=host.row, cutoff=host.cutoff), parent=captured,
+                       record=rejected.append, prepared_prompt=second, expected_preview=capture_preview)
+        source.read.assert_not_called()
+        self.assertEqual([r["phase"] for r in rejected], ["input", "input"])
         outcome = run_module(quant, convert, dict(row=host.row, cutoff=host.cutoff), parent=captured,
-                             record=records.append, prepared_prompt=second)
-        verify_module_prompt(quant, convert, second, outcome=outcome)
+                             record=records.append, prepared_prompt=second, expected_preview=convert_preview)
+        verify_module_prompt(quant, convert, second, expected_preview=convert_preview, outcome=outcome)
+        self.assertEqual([r["module_preview_id"] for r in records],
+                         [fingerprint(capture_preview), fingerprint(convert_preview)])
         self.assertEqual((source.link.call_count, source.read.call_count), (1, 1))
         packet = outcome.export_observation(parents=[captured.receipt])
         evidence = Observation.from_dict(json.loads(json.dumps(packet)))
