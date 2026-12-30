@@ -3821,6 +3821,7 @@ def _add_review_provider(parser: argparse.ArgumentParser, providers, *, preview:
 
 def build_parser() -> argparse.ArgumentParser:
     from palamedes_chat import provider_names
+    from palamedes_sdk.attempt_budget import add_attempt_budget_command
     from palamedes_sdk.collection_cli import add_collection_commands
     from palamedes_sdk.expert_catalog import add_catalog_command
     from palamedes_sdk.quant_cli import add_quant_commands
@@ -3840,6 +3841,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true")
     s.set_defaults(func=cmd_workspace)
 
+    add_attempt_budget_command(sub)
     add_catalog_command(sub)
     add_collection_commands(sub)
     add_quant_commands(sub)
@@ -3911,7 +3913,8 @@ def build_parser() -> argparse.ArgumentParser:
     _add_planning_inputs(s)
     _add_prompt_options(s)
     s.add_argument("--expect-preview", help="Require the same inputs, sources, guidance and budget as this preview JSON.")
-    s.add_argument("--max-calls", type=int, help="Limit model calls across refinement and both planning steps.")
+    s.add_argument("--max-calls", type=int, help="Limit completed review stages and both planning steps.")
+    s.add_argument("--attempt-budget", help="Count fresh calls against an existing private attempt budget.")
     s.add_argument("--review-checkpoints", help="Save validated review stages in a new private directory.")
     _add_review_provider(s, available_providers)
     s.set_defaults(func=cmd_planning_brief)

@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Union
 
+from palamedes_sdk.attempt_budget import _reserve_provider_attempt, open_attempt_budget
 from palamedes_sdk.context_binding import _require_recorded_binding, require_context_binding
 from palamedes_sdk.expert_catalog import read_catalogs
 from palamedes_sdk.expert_review import _preview_resume, _require_preview, preview_module_prompt, run_prompt_review
@@ -331,6 +333,7 @@ def generate_planning_brief(
     source_policy: Optional[SourcePolicy] = None,
     expected_context_binding: Optional[str] = None,
     expected_preview: Optional[dict] = None,
+    reserve_attempt: Optional[Recorder] = None,
 ) -> Dict[str, Any]:
     """Keep the planning wire format while allowing hosts to record module outcomes."""
     preview_id = None
@@ -359,7 +362,8 @@ def generate_planning_brief(
                                        or _fingerprint(guidance) != actual["guidance_id"]):
             raise ValueError("Planning inputs or guidance changed after the expected preview check")
         result = _generate_brief(provider=provider, guidance=guidance, review_checkpoint=review_checkpoint,
-                                 resume_review=resume_review, context_binding=expected_context_binding, **inputs)
+                                 resume_review=resume_review, context_binding=expected_context_binding,
+                                 reserve_attempt=reserve_attempt, **inputs)
         if preview_id is not None:
             result["planning_preview_id"] = preview_id
         return record_planning_checks(result, inputs, assess)
@@ -394,7 +398,8 @@ def generate_planning_brief(
 
 def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, context,
                     expert_depth, guidance, max_calls, upstream=None, review_checkpoint=None, resume_review=None,
-                    expert_term_limit=None, expert_diagnostic=False, expert_full=False, context_binding=None):
+                    expert_term_limit=None, expert_diagnostic=False, expert_full=False, context_binding=None,
+                    reserve_attempt=None):
     if plan_scale not in PLAN_SCALES:
         raise ValueError(f"unsupported plan scale: {plan_scale}")
     if planning_stage not in PLAN_STAGES:
@@ -434,13 +439,14 @@ def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, con
         json.dumps(mission, ensure_ascii=False, sort_keys=True), guidance, invoke,
         depth=0 if expert_depth is None else expert_depth, max_calls=max_calls, reserved_calls=2,
         scope=scope, resume=state, term_limit=expert_term_limit, diagnostic=expert_diagnostic, full=expert_full,
-        checkpoint=save_review if review_checkpoint is not None else None,
+        checkpoint=save_review if review_checkpoint is not None else None, reserve_attempt=reserve_attempt,
     )
     stages, review = refinement["stages"], refinement.get("review")
     candidates = guidance.get("techniques")
     if stages:
         guidance = applied_guidance(guidance, review, refinement["prompt"])
 
+    _reserve_provider_attempt(reserve_attempt, "planning", "draft", 2)
     draft = _provider_json(
         provider,
         system=_system_prompt(),
@@ -459,6 +465,7 @@ def _generate_brief(*, mission_record, provider, plan_scale, planning_stage, con
     )
     draft_report = validate_scale_adaptive_planning_brief(draft, **sources)
 
+    _reserve_provider_attempt(reserve_attempt, "planning", "revision", 1)
     revised = _provider_json(
         provider,
         system=_system_prompt(),
@@ -901,16 +908,20 @@ def cmd_planning_brief(args: Any) -> None:
         evidence = options["evidence"]
         direct = evidence.observations if isinstance(evidence, ObservationSet) else (evidence,)
         policy.require(tuple(item.receipt for item in direct if item is not None))
-    provider = _planning_provider(args)
-    result = generate_planning_brief(
-        mission,
-        provider,
-        expected_preview=saved,
-        review_checkpoint=_review_writer(getattr(args, "review_checkpoints", None), output),
-        resume_review=resume,
-        record=receipts.append,
-        **options,
-    )
+    budget = getattr(args, "attempt_budget", None)
+    attempts = open_attempt_budget(budget) if budget is not None else nullcontext()
+    with attempts as reserve:
+        provider = _planning_provider(args)
+        result = generate_planning_brief(
+            mission,
+            provider,
+            expected_preview=saved,
+            review_checkpoint=_review_writer(getattr(args, "review_checkpoints", None), output),
+            resume_review=resume,
+            reserve_attempt=reserve,
+            record=receipts.append,
+            **options,
+        )
     write_generation(output, result)
     print(json.dumps({
         "ok": True,

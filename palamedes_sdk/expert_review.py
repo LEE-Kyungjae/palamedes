@@ -9,6 +9,7 @@ from typing import Callable, Optional
 
 from palamedes_observe import fingerprint
 
+from .attempt_budget import _reserve_provider_attempt
 from .expert_prompt import (
     SelectionContext, applied_guidance, expert_prompt, refine_prompt, review_shortlist_required, verify_refinement,
 )
@@ -89,12 +90,12 @@ def run_prompt_review(
     depth: int, max_calls: Optional[int] = None, reserved_calls: int = 0, term_limit: Optional[int] = None,
     diagnostic: bool = False, full: bool = False,
     checkpoint: Optional[Recorder] = None, resume: Optional[dict] = None,
-    scope: Optional[dict] = None,
+    scope: Optional[dict] = None, reserve_attempt: Optional[Recorder] = None,
 ) -> dict:
     """Reuse a valid prefix. The host owns the provider and private checkpoint storage.
 
-    The cap counts completed stages across runs. A provider failure before a response
-    has no stage to save. Hosts must separately account for any such billed attempts.
+    max_calls counts completed stages across runs. The optional reservation
+    happens before each fresh provider attempt, including ones with no response.
     """
     budget = review_call_budget(guidance, depth=depth, reserved_calls=reserved_calls,
                                 term_limit=term_limit, diagnostic=diagnostic, full=full)
@@ -102,6 +103,8 @@ def run_prompt_review(
         raise ValueError(f"Model call budget requires at least {budget.minimum} calls for this request")
     if checkpoint is not None:
         require_recorder(checkpoint, "checkpoint")
+    if reserve_attempt is not None:
+        require_recorder(reserve_attempt, "provider attempt")
     parameters = {"request": request, "guidance": guidance, "depth": depth, "scope": scope}
     if term_limit is not None:
         parameters["term_limit"] = term_limit
@@ -126,6 +129,9 @@ def run_prompt_review(
                 raise ValueError("Invalid review checkpoint stage or inputs")
             output = step["output"]
         else:
+            if reserve_attempt is not None:
+                required = budget.with_repair if stage in ("D7", "D6b") else budget.minimum
+                _reserve_provider_attempt(reserve_attempt, guidance.get("domain", "review"), stage, required - index)
             output = _snapshot(invoke(stage, inputs))
             if not isinstance(output, dict):
                 raise ValueError(f"Invalid {stage} output")
@@ -265,6 +271,7 @@ def prepare_module_prompt(
     checkpoint: Optional[Recorder] = None, resume: Optional[dict] = None,
     term_limit: Optional[int] = None, diagnostic: bool = False, full: bool = False,
     expected_preview: Optional[dict] = None, reserved_calls: int = 0,
+    reserve_attempt: Optional[Recorder] = None,
 ) -> Optional[dict]:
     """Review a host-approved request separately from capture, conversion or other execution."""
     if expected_preview is None:
@@ -282,7 +289,7 @@ def prepare_module_prompt(
     scope = _module_scope(module)
     result = run_prompt_review(request, guidance, invoke, depth=depth, max_calls=max_calls, term_limit=term_limit,
                                diagnostic=diagnostic, full=full, checkpoint=checkpoint, resume=resume, scope=scope,
-                               reserved_calls=reserved_calls)
+                               reserved_calls=reserved_calls, reserve_attempt=reserve_attempt)
     if not result["stages"]:
         return None
     return {"contract": _PACKET, **scope, "guidance": guidance, **result}
