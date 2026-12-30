@@ -3806,16 +3806,11 @@ def _add_prompt_options(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_source_policy(parser: argparse.ArgumentParser) -> None:
+    from palamedes_sdk.evidence_cli import add_evidence_policy
+
     parser.add_argument("--expect-context-binding", metavar="DOMAIN:ID",
                         help="Check context and ordered direct sources against the producer's trusted value.")
-    parser.add_argument("--evidence-from", action="append", nargs=2, metavar=("DOMAIN", "VERSION"),
-                        help="Accept only direct evidence from these versions. Repeat for each allowed pair.")
-    parser.add_argument("--require-evidence-domain", action="append", metavar="DOMAIN",
-                        help="Require a direct observation from this domain. List allowed versions with "
-                             "--evidence-from. Repeat for each required domain.")
-    parser.add_argument("--require-evidence-check", action="append", nargs=2, metavar=("DOMAIN", "CHECK"),
-                        help="Require direct evidence from this domain and this recorded check on every "
-                             "such receipt. List allowed versions with --evidence-from. Repeat for more checks.")
+    add_evidence_policy(parser)
 
 
 def _add_planning_inputs(parser: argparse.ArgumentParser, *, preview: bool = False) -> None:
@@ -3841,6 +3836,7 @@ def build_parser() -> argparse.ArgumentParser:
     from palamedes_chat import provider_names
     from palamedes_sdk.attempt_budget import add_attempt_budget_command
     from palamedes_sdk.collection_cli import add_collection_commands
+    from palamedes_sdk.evidence_cli import add_evidence_command
     from palamedes_sdk.expert_catalog import add_catalog_command
     from palamedes_sdk.quant_cli import add_quant_commands
 
@@ -3862,6 +3858,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_attempt_budget_command(sub)
     add_catalog_command(sub)
     add_collection_commands(sub)
+    add_evidence_command(sub)
     add_quant_commands(sub)
 
     s = sub.add_parser("chat", help="Start an interactive AI-backed Palamedes session.")

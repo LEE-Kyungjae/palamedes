@@ -9,7 +9,7 @@ from storage_contract import assess_storage_reconciliation, build_storage_invent
 import integration_capture
 from palamedes_observe import fingerprint
 from palamedes_planning_brief import generate_planning_brief, verify_planning_generation
-from palamedes_sdk.modules import Observation, ObservationSet, SourcePolicy
+from palamedes_sdk.modules import Observation, ObservationSet, SourcePolicy, verify_observations
 from palamedes_sdk.storage_reconciliation import VERSION, check_storage_snapshot, storage_snapshot
 from test_expert_prompt import RecordingProvider
 from test_observation_set import cite_all
@@ -63,6 +63,13 @@ class StorageAssessmentHostTests(unittest.TestCase):
         evidence = ObservationSet((report, measure))
         mission = {"mission": "저장소 대조와 백테스트의 승인 조건을 검토해"}
         policy = SourcePolicy((("collection", VERSION), ("quant", "2")))
+        checked = verify_observations(
+            ObservationSet.from_dict(evidence.to_dict()), source_policy=policy,
+            expected_receipt_ids=(report.receipt_id, row.receipt_id), include_evidence_summary=True,
+        )
+        self.assertEqual((checked["source_count"], checked["ancestor_count"]), (2, 1))
+        with self.assertRaisesRegex(ValueError, "receipt"):
+            verify_observations(evidence, expected_receipt_ids=(row.receipt_id, report.receipt_id))
         provider = RecordingProvider([])
         cite_all(provider.payloads[-1], evidence.checked_observations())
         receipts = []
@@ -76,6 +83,7 @@ class StorageAssessmentHostTests(unittest.TestCase):
                                               include_evidence_summary=True)
         self.assertTrue(verified["evidence_checked"])
         summary = verified["evidence_summary"]
+        self.assertEqual(summary, dict(checked["evidence_summary"], supplied_evidence_checked=True))
         self.assertEqual(summary["ancestor_count"], 1)
         self.assertEqual(summary["direct_sources"], [
             dict(domain="collection", version=VERSION, required_checks=[],

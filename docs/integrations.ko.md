@@ -299,6 +299,38 @@ policy = SourcePolicy(
 정책과 지문을 유지합니다. 검증할 때는 저장된 실행 기록을 대조합니다.
 현재 파일의 내용이 필요한 경우 수집 호스트에서 다시 확인하세요.
 
+### 모듈에서 받은 근거 먼저 확인하기
+
+다른 호스트에서 근거 파일을 받았다면 `evidence-verify`로 관찰 내용과 실행 기록의
+연결을 확인합니다. 미션이나 기획 결과는 필요하지 않습니다. 아래 명령은 Quant 3에서
+원본 행과 대조한 기록이 있어야 통과합니다.
+
+```sh
+python3 -m palamedes evidence-verify --evidence row.json --evidence-from quant 3 \
+  --require-evidence-check quant registered_fields_at_stored_record_index
+```
+
+- `--evidence`에는 관찰 한 건, 관찰 묶음 또는 로컬 모듈의 전체 결과를 지정합니다.
+  여러 파일은 지정한 순서로 읽고, 묶음 안에서는 관찰 순서를 유지합니다.
+  호스트 밖으로 전달할 때는 공개가 승인된 관찰만 내보내세요.
+- 같은 모듈이 발급한 다른 정상 파일까지 구별하려면 신뢰하는 별도 기록에서
+  `receipt_id`를 가져와 `--expect-receipt-id`에 넣습니다. 직접 받은 관찰마다
+  순서대로 한 번씩 지정합니다. 검사할 파일 자체에서 복사한 값은 교체를 판별할 수 없습니다.
+- 기본 결과에는 직접 출처 수, 선행 기록 수와 검사 여부가 나옵니다. 출처 정책과
+  지문을 생략하면 `source_policy_checked`와 `receipt_ids_checked`는 각각 `false`입니다.
+  `--evidence-summary`로 모듈명, 버전과 검사 이름을 확인할 수 있습니다.
+  여기서는 기획 결과와 대조하지 않으므로 요약의 `supplied_evidence_checked`는 `false`입니다.
+
+Python에서는 `palamedes_sdk.modules.verify_observations`에 `Observation` 또는
+`ObservationSet`을 넘깁니다. 출처 정책은 `source_policy`, 신뢰하는 지문 목록은
+`expected_receipt_ids`로 지정합니다. 이 검사는 발급자 신원을 인증하거나 원본 파일 검사를
+다시 실행하지 않습니다.
+
+기획에서 같은 근거를 쓸 때는 `prompt-preview`, `planning-brief`, `planning-verify`에도
+같은 `--evidence`, 출처 정책과 `--expect-receipt-id` 목록을 넘기세요. 각 명령이 실제로
+읽은 근거를 대조하므로 첫 검사 후 파일이 바뀌어도 알아낼 수 있습니다. 지문 목록을
+지정하려면 근거 파일이 필요합니다. 기존 미리보기와 실행 기록의 형식은 그대로입니다.
+
 ### 인용한 근거별 검사 확인하기
 
 같은 관측값을 인용한 두 기획도 근거에 남은 검사가 다를 수 있습니다.

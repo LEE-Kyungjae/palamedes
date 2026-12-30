@@ -484,6 +484,41 @@ def prepare_observation_inputs(
     return snapshot, binding
 
 
+def verify_observations(
+    evidence: Union[Observation, ObservationSet], *, source_policy: Optional[SourcePolicy] = None,
+    expected_receipt_ids: Optional[Union[list[str], tuple[str, ...]]] = None,
+    include_evidence_summary: bool = False,
+) -> dict:
+    """Check incoming evidence before a consumer runs. Obtain expected IDs from a trusted record."""
+    if not isinstance(evidence, (Observation, ObservationSet)):
+        raise ValueError("Expected an observation or observation set with its receipt chain")
+    if type(include_evidence_summary) is not bool:
+        raise ValueError("Expected a boolean evidence summary option")
+    if expected_receipt_ids is not None and (
+            not isinstance(expected_receipt_ids, (list, tuple)) or not expected_receipt_ids
+            or not all(_fingerprint_id(key) for key in expected_receipt_ids)):
+        raise ValueError("Expected an ordered list of direct receipt IDs")
+    # Run the same chain, projection, uniqueness and policy checks used at the handoff.
+    prepare_observation_inputs({}, evidence=evidence, source_policy=source_policy)
+    items = evidence.observations if isinstance(evidence, ObservationSet) else (evidence,)
+    ids = tuple(item.receipt_id for item in items)
+    if expected_receipt_ids is not None and tuple(expected_receipt_ids) != ids:
+        raise ValueError("Direct receipt IDs differ from the expected sequence")
+    # A producer can be both a direct source and an ancestor of another source.
+    ancestors = {fingerprint(parent) for item in items for parent in item.parents}.difference(ids)
+    report = {
+        "valid": True, "source_count": len(items), "ancestor_count": len(ancestors),
+        "source_policy_checked": source_policy is not None,
+        "receipt_ids_checked": expected_receipt_ids is not None,
+        "producer_checks_repeated": False, "execution_authority_issued": False,
+    }
+    if include_evidence_summary:
+        direct = tuple(item.receipt for item in items)
+        # No separate consumer result was provided for comparison.
+        report["evidence_summary"] = _evidence_summary(direct, len(ancestors), source_policy, supplied=False)
+    return report
+
+
 def run_module(module: Module, request: str, inputs: dict, *,
                prepared_prompt: Optional[dict] = None,
                expected_preview: Optional[dict] = None,

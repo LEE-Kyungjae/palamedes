@@ -317,6 +317,41 @@ the policy ID, so generate a fresh preview. Policies without required checks
 retain their existing IDs. Replay checks the saved receipts. To verify the
 file as it exists today, run the check again at the source.
 
+### Checking evidence before another module runs
+
+Use `evidence-verify` to check incoming observations against their receipt
+chains without a mission or a generated plan. This example requires a Quant 3
+receipt that records a comparison with the original row.
+
+```sh
+python3 -m palamedes evidence-verify --evidence row.json --evidence-from quant 3 \
+  --require-evidence-check quant registered_fields_at_stored_record_index
+```
+
+- Pass an observation, an observation set or a local module outcome with
+  `--evidence`. Repeat it in file order. Observations within a set retain their
+  order. Share only approved observations outside the producing host.
+- To detect a substitution by another valid result from the same module,
+  supply `--expect-receipt-id` once per direct observation, in order. Use
+  `receipt_id` values from an independent trusted record. Copying IDs from the
+  file being checked cannot detect a replacement.
+- The default report gives direct and ancestor counts and check results.
+  Omitting the policy or the IDs leaves `source_policy_checked` or
+  `receipt_ids_checked` false, respectively. Add `--evidence-summary` for
+  producer names, versions and check labels. The summary sets
+  `supplied_evidence_checked` to false because there is no consumer result to compare.
+
+In Python, pass an `Observation` or `ObservationSet` to
+`palamedes_sdk.modules.verify_observations`. Use `source_policy` and
+`expected_receipt_ids` to check the policy and trusted IDs. This step neither
+authenticates the issuer nor repeats the producer's file checks.
+
+When Planning uses the observations, pass the same `--evidence` files, policy
+and ordered `--expect-receipt-id` list to `prompt-preview`, `planning-brief`
+and `planning-verify`. Each command checks the copy it reads. This catches a
+replacement after the first check. The IDs require evidence files and leave
+the preview and receipt formats unchanged.
+
 ### Inspecting the checks behind a citation
 
 Two receipts can support the same statement with different checks. Add
