@@ -26,9 +26,12 @@ from palamedes_observe import fingerprint
 from palamedes_planning_brief import generate_planning_brief, verify_planning_generation
 from palamedes_sdk.dataground_artifacts import StoredArtifactCheck, bind_file_delivery
 from palamedes_sdk.evidence_modules import capture_to_quant
-from palamedes_sdk.modules import Observation
+from palamedes_sdk.modules import Observation, SourcePolicy
 from test_expert_prompt import RecordingProvider
 from test_planning_evidence import cite
+
+
+ROW_POLICY = SourcePolicy((("quant", "3"),), required_checks=(("quant", "registered_fields_at_stored_record_index"),))
 
 
 class StoredArtifactHostTests(unittest.TestCase):
@@ -82,18 +85,21 @@ class StoredArtifactHostTests(unittest.TestCase):
             verify_link=verify_capture_artifact_link, from_capture=convert_row, stored_artifact=check, **options,
         )
 
-    def plan(self, outcome):
+    def plan(self, outcome, *, source_policy=None):
         packet = outcome.export_observation(parents=self.records[:-1])
         parent = Observation.from_dict(json.loads(json.dumps(packet)))
         provider = RecordingProvider([])
         cite(provider.payloads[-1], packet["observation"])
         mission = {"mission": "Check the inventory hypothesis."}
         generation = generate_planning_brief(mission, provider, evidence=parent, record=self.records.append,
-                                             planning_stage="direction")
+                                             planning_stage="direction", source_policy=source_policy)
         receipt = self.records[-1]
         report = verify_planning_generation(generation, receipt, fingerprint(receipt), parents=self.records[:-1],
-                                            mission_record=mission, expected_evidence=outcome)
+                                            mission_record=mission, expected_evidence=outcome,
+                                            source_policy=source_policy)
         self.assertTrue(report["evidence_checked"])
+        if source_policy is not None:
+            self.assertTrue(report["source_policy_checked"])
         self.assertEqual(report["domains"], ["collection", "quant", "planning"])
         self.assertEqual(self.calls, ["quant"])
         self.assertEqual(outcome.output["collected_at"], "2026-01-01T05:00:00Z")
@@ -108,6 +114,11 @@ class StoredArtifactHostTests(unittest.TestCase):
         result = self.convert()
         self.assertEqual(result.receipt["input_checks"], ["stored_bytes_against_registered_metadata"])
         self.assertEqual(self.budget.bytes_read, self.path.stat().st_size)
+        blocked = RecordingProvider([])
+        with self.assertRaisesRegex(ValueError, "required input check"):
+            generate_planning_brief({"mission": "Check the inventory hypothesis."}, blocked, evidence=result,
+                                    source_policy=ROW_POLICY, planning_stage="direction")
+        self.assertEqual(blocked.calls, 0)
         self.plan(result)
 
     def test_promotion_record_and_file_have_independent_digests(self):
@@ -159,7 +170,7 @@ class StoredArtifactHostTests(unittest.TestCase):
             self.assertEqual(self.records[-1]["status"], "rejected")
             return
         self.assertEqual(result.receipt["input_checks"][-1], "registered_fields_at_stored_record_index")
-        self.plan(result)
+        self.plan(result, source_policy=ROW_POLICY)
 
     def test_modified_or_missing_bytes_and_exhausted_budget(self):
         data = self.path.read_bytes()

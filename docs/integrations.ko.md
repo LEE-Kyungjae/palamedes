@@ -268,6 +268,37 @@ Quant 행의 상위 수집 기록은 저장소 집계로 세지 않습니다. �
 Quant 2와 저장 파일까지 검사한 Quant 3을 구분하고 버전에 맞는 검사 기록을 요구합니다.
 기록을 재검증할 때 저장 파일을 다시 열지는 않습니다.
 
+### 원본 행을 대조한 근거만 인용하기
+
+Quant 3은 저장 파일을 검사합니다. JSON 원본의 해당 행에서 등록한 필드까지
+대조했는지 확인하려면 세 기획 명령에 같은 조건을 지정하세요.
+
+```sh
+python3 palamedes.py prompt-preview --mission mission.json --evidence row.json \
+  --evidence-from quant 3 \
+  --require-evidence-check quant registered_fields_at_stored_record_index
+```
+
+`planning-brief`와 `planning-verify`에서도 두 옵션을 함께 씁니다. 이 예에서는
+Quant 3을 한 건 이상 직접 인용해야 하며, 인용한 모든 Quant 기록의
+`input_checks`에 지정한 검사가 있어야 합니다. 파일만 확인한 기록은 통과하지
+못합니다. 다른 행이나 상위 수집 기록의 검사로 대신할 수 없습니다.
+
+```python
+from palamedes_sdk.modules import SourcePolicy
+
+policy = SourcePolicy(
+    (("quant", "3"),),
+    required_checks=(("quant", "registered_fields_at_stored_record_index"),),
+)
+```
+
+검사가 여러 개면 서로 다른 분야와 검사 이름의 쌍을 추가합니다. 각 분야는
+`--evidence-from`으로 허용한 버전이 있어야 합니다. 검사를 추가하거나 빼면
+정책 지문이 달라지므로 새 미리보기를 만드세요. 이 조건을 생략하면 기존
+정책과 지문을 유지합니다. 검증할 때는 저장된 실행 기록을 대조합니다.
+현재 파일의 내용이 필요한 경우 수집 호스트에서 다시 확인하세요.
+
 ### 기획 입력과 실행 가능성 다시 확인하기
 
 기획할 때 `--context-file`을 썼다면 재검증할 때도 같은 파일을 지정하세요.

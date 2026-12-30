@@ -3813,6 +3813,9 @@ def _add_source_policy(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--require-evidence-domain", action="append", metavar="DOMAIN",
                         help="Require a direct observation from this domain. List allowed versions with "
                              "--evidence-from. Repeat for each required domain.")
+    parser.add_argument("--require-evidence-check", action="append", nargs=2, metavar=("DOMAIN", "CHECK"),
+                        help="Require direct evidence from this domain and this recorded check on every "
+                             "such receipt. List allowed versions with --evidence-from. Repeat for more checks.")
 
 
 def _add_planning_inputs(parser: argparse.ArgumentParser, *, preview: bool = False) -> None:
