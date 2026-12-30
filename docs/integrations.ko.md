@@ -309,7 +309,7 @@ SDK의 `preview_module_prompt(module, request, depth=3, reserved_calls=2)`처럼
 
 `quant-verify --export-evidence`로 저장한 `pair.json`이 있다면 아래처럼 미션과
 함께 검사하세요. 이 예시는 Quant 2의 관찰을 받습니다. 저장 파일까지 검사한
-Quant 3을 썼다면 두 명령의 허용 버전을 모두 3으로 바꾸세요.
+Quant 3을 썼다면 아래 세 명령에서 허용 버전을 3으로 바꾸세요.
 
 ```bash
 python3 -m palamedes prompt-preview --mission "$run/mission.json" \
@@ -335,6 +335,26 @@ python3 -m palamedes planning-brief --mission "$run/mission.json" \
   --evidence pair.json --evidence-from quant 2 --expect-preview "$run/preview.json" \
   --output "$run/brief.json" > "$run/receipt.json"
 ```
+
+`--expect-preview`로 생성하면 기획 결과와 명령 출력에 미리보기 전체의 지문인
+`planning_preview_id`가 남습니다. 기획안을 받는 쪽에서는 검토한 미리보기를 따로
+보관했다가 다음 명령으로 대조하세요. 모델과 용어표가 없어도 검사할 수 있습니다.
+
+```bash
+python3 -m palamedes planning-verify --mission "$run/mission.json" \
+  --evidence pair.json --evidence-from quant 2 --expect-preview "$run/preview.json" \
+  --generation "$run/brief.json" --receipt "$run/receipt.json" --review-summary
+```
+
+원래 미션이나 계획, 맥락, 출처 정책과 `--expect-context-binding`을 사용한 그대로
+지정하세요. 미리보기 지문과 입력, 기법, 직접 인용한 출처까지 대조해야
+`preview_checked`가 참입니다. 지문이 없는 이전 결과에 이 옵션을 쓰면 거절됩니다.
+옵션을 생략하면 기존 검증만 하고 `preview_checked`는 표시하지 않습니다.
+이 검사는 발급자 신원이나 현재 용어표의 선택 결과를 보증하지 않습니다.
+
+Python에서는 `generate_planning_brief`와 `verify_planning_generation`에
+`expected_preview=preview`를 넘깁니다. 검증할 때도 받는 쪽이 신뢰하는 미리보기를
+사용하세요.
 
 ### 공통 용어표와 모듈 용어표 함께 쓰기
 
@@ -593,18 +613,25 @@ Python에서는 `preview_planning_prompt`에 `resume_review`와 `provider`를 �
 
 ```python
 from palamedes_sdk.evidence_modules import collection_module
-from palamedes_sdk.expert_review import prepare_module_prompt, verify_module_prompt
+from palamedes_sdk.expert_review import prepare_module_prompt, preview_module_prompt, verify_module_prompt
 from palamedes_sdk.modules import run_module
 
 module = collection_module(verify_link)
 request = "Check the Source Capture."
 saved, receipts = [], []
-packet = prepare_module_prompt(module, request, invoke, depth=2, max_calls=6, checkpoint=saved.append)
+preview = preview_module_prompt(module, request, depth=2, max_calls=6)
+packet = prepare_module_prompt(module, request, invoke, depth=2, max_calls=6,
+                               expected_preview=preview, checkpoint=saved.append)
 outcome = run_module(module, request, {"capture": capture, "artifact": artifact},
                      record=receipts.append, prepared_prompt=packet)
 if packet is not None:
     verify_module_prompt(module, request, packet, outcome=outcome)
 ```
+
+수집과 Quant의 `expected_preview`는 검토 전에 요청, 기법과 호출 한도를 대조합니다.
+호스트가 후속 호출을 예약했다면 두 함수에 같은 `reserved_calls`를 지정하세요.
+재개용 미리보기는 같은 체크포인트가 필요합니다. 실제 실행에서 어떤 검토 결과를
+사용했는지는 `verify_module_prompt`에 `outcome`을 넘겨 확인합니다.
 
 기법이 일치하지 않거나 깊이가 0이면 검토 호출 없이 `None`을 반환합니다. 로컬 기법도
 끄려면 `run_module`에 `enabled=False`를 지정합니다. 검토 입력에는 요청문과 기법,

@@ -3895,6 +3895,7 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--mission", help="Check the original mission record too.")
     source.add_argument("--plan-file", help=plan_help)
     s.add_argument("--context-file", help="Recheck the original planning context and input fingerprint.")
+    s.add_argument("--expect-preview", help="Require the bound preview checked when generating this result.")
     s.add_argument("--review-summary", action="store_true",
                    help="List reviewed terms, candidate checks, new and reused calls, and recorded token counts.")
     s.set_defaults(func=cmd_planning_verify)

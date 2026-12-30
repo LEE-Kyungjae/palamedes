@@ -79,6 +79,36 @@ def record_planning_checks(result: dict, inputs: dict, assess=None) -> dict:
     })
 
 
+def check_planning_preview(result, receipt, expected, source_policy, context_binding):
+    """Compare a host's trusted preview with the verified output and its direct sources."""
+    if "planning_preview_id" in result:
+        digest = result["planning_preview_id"]
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("Invalid planning preview ID")
+    if expected is None:
+        return
+    if "planning_preview_id" not in result:
+        raise ValueError("This generation did not record an expected preview")
+    if (not isinstance(expected, dict) or expected.get("contract") != "palamedes-prompt-preview/1"
+            or expected.get("domain") != "planning" or expected.get("execution_authority_issued") is not False
+            or fingerprint(expected) != result["planning_preview_id"]):
+        raise ValueError("Planning generation differs from the expected preview")
+    # Parent identities and the host's policy are distinct from the projected input data.
+    parent = "parent_ids" if "parent_ids" in receipt else "parent_id"
+    if (any(key not in expected or expected[key] != receipt[key]
+            for key in ("input_id", "request_id", "guidance_id", parent))
+            or fingerprint(expected.get("guidance")) != receipt["guidance_id"]
+            or expected.get("source_policy_id") != (source_policy.policy_id if source_policy else None)
+            or expected.get("context_binding") != context_binding):
+        raise ValueError("Inputs, guidance or source policy differ from the expected preview")
+    resume = expected.get("review_resume")
+    if resume is not None:
+        count = result.get("review_resume", {}).get("reused_calls")
+        stages = [step["stage"] for step in result.get("expert_review", {}).get("calls", ())]
+        if not isinstance(resume, dict) or not count or resume.get("reused_stages") != stages[:count]:
+            raise ValueError("Reused stages differ from the expected preview")
+
+
 def _check_options(saved, result):
     stage, scale = saved["planning_stage"], saved["plan_scale"]
     depth, limit = saved["expert_depth"], saved["max_calls"]
