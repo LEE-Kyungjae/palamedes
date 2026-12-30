@@ -594,8 +594,9 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
                                context=None, assess=None, source_policy: Optional[SourcePolicy] = None,
                                expected_context_binding: Optional[str] = None,
                                expected_preview: Optional[dict] = None,
+                               expected_evidence: Optional[Union[Outcome, Observation, ObservationSet]] = None,
                                include_review_summary: bool = False):
-    """Recheck a saved local result and its receipt chain without contacting a provider."""
+    """Replay locally. Supply the original evidence to check it before host assessment."""
     if type(include_review_summary) is not bool:
         raise ValueError("Expected a boolean review summary option")
     if not isinstance(parents, (list, tuple)):
@@ -613,7 +614,8 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
         if "source_observations" in sources:
             raise ValueError("Unexpected source_observations on a single-parent receipt")
         items = list(sources.values())
-    verify_parent_observations(chain, receipt_id, items, source_policy=source_policy)
+    verify_parent_observations(chain, receipt_id, items, source_policy=source_policy,
+                               expected_evidence=expected_evidence)
     if expected_context_binding is not None:
         if mission_record is None:
             raise ValueError("Rechecking a context binding requires the original mission")
@@ -667,6 +669,8 @@ def verify_planning_generation(generation, receipt, receipt_id, *, parents=(), m
         if not report["inputs_checked"]:
             raise ValueError("Rechecking the expected preview requires the original mission and context")
         report["preview_checked"] = True
+    if expected_evidence is not None:
+        report["evidence_checked"] = True
     if include_review_summary:
         report["review_summary"] = _planning_review_summary(generation, receipt, review)
     return report
@@ -799,24 +803,17 @@ def cmd_planning_verify(args: Any) -> None:
             context = Path(args.context_file).expanduser().read_text(encoding="utf-8")
         except (OSError, ValueError) as exc:
             raise ValueError(f"Cannot read planning context: {exc}") from exc
+    evidence = _read_evidence(args.evidence)[0] if getattr(args, "evidence", None) else None
     report = verify_planning_generation(
         _read_object(args.generation), summary.get("receipt"), summary.get("receipt_id"),
         parents=summary.get("parents", ()), mission_record=_read_planning_mission(args),
         include_review_summary=getattr(args, "review_summary", False),
         expected_preview=_read_object(expected) if expected is not None else None,
+        expected_evidence=evidence,
         expected_context_binding=getattr(args, "expect_context_binding", None),
         source_policy=_source_policy(args),
         context=context,
     )
-    if getattr(args, "evidence", None):
-        original, _ = _read_evidence(args.evidence)
-        items = original.observations if isinstance(original, ObservationSet) else (original,)
-        receipt = summary["receipt"]
-        # Both the saved and the independently supplied observations have already
-        # passed their chain checks. Compare the direct parents, including order.
-        if [item.receipt_id for item in items] != receipt.get("parent_ids", [receipt.get("parent_id")]):
-            raise ValueError("Planning evidence differs from the supplied observations")
-        report["evidence_checked"] = True
     print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
 
 

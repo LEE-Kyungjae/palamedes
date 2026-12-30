@@ -278,6 +278,30 @@ python3 -m palamedes planning-verify --mission mission.json \
   --generation generation.json --receipt receipt.json --context-file context.txt
 ```
 
+If the host retained the original evidence, pass it to `planning-verify --evidence`
+or use `expected_evidence` in Python. Here `saved_observations` holds the storage
+assessment and Quant observation in their original order. Read `summary` from
+the planning receipt file. Use the policy above that requires both domains.
+
+```python
+from palamedes_planning_brief import verify_planning_generation
+from palamedes_sdk.modules import ObservationSet
+
+original = ObservationSet.from_dict(saved_observations)
+report = verify_planning_generation(
+    generation, summary["receipt"], summary["receipt_id"],
+    parents=summary["parents"], mission_record=mission,
+    expected_evidence=original, source_policy=policy,
+)
+assert report["evidence_checked"] and report["source_policy_checked"]
+```
+
+For one source, pass an `Observation` or a locally retained `Outcome`. Other
+modules can pass the same argument to `verify_parent_observations`. A different
+receipt or input order stops replay before host assessment, even when the text
+and evidence ID match. The report omits `evidence_checked` if the caller supplied
+no independent copy. Replay does not reopen files or recheck current licenses.
+
 `valid` and `structurally_valid` concern the structure and consistency of the
 stored result. New generations include `planning_inputs` with the context
 fingerprint, stage, scale, review depth and call limit. `inputs_checked` is true

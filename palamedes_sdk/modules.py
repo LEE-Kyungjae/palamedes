@@ -259,9 +259,15 @@ def _direct_parent_receipts(receipts):
     return tuple(by_id[key] for key in _parent_ids(receipts[-1]))
 
 
-def verify_parent_observations(receipts, receipt_id: str, observations: list[dict], *,
-                               source_policy: Optional[SourcePolicy] = None) -> None:
-    """Bind each citation to the corresponding direct parent in a saved receipt graph."""
+def verify_parent_observations(
+    receipts, receipt_id: str, observations: list[dict], *, source_policy: Optional[SourcePolicy] = None,
+    expected_evidence: Optional[Union[Outcome, Observation, ObservationSet]] = None,
+) -> None:
+    """Bind citations to direct parents and optionally compare an independent source copy.
+
+    A host may retain a complete local outcome or just the approved observations.
+    Check the original projections before trusting their receipt IDs and order.
+    """
     verify_receipt_chain(receipts, receipt_id)
     direct = _direct_parent_receipts(receipts)
     if not isinstance(observations, list) or len(observations) != len(direct):
@@ -271,6 +277,14 @@ def verify_parent_observations(receipts, receipt_id: str, observations: list[dic
             raise ValueError("Expected a source policy")
         source_policy.require(direct)
     _unique_observations([_checked_projection(item, parent) for item, parent in zip(observations, direct)])
+    if expected_evidence is not None:
+        snapshot, binding = prepare_observation_inputs({}, evidence=expected_evidence)
+        if "parent_ids" in binding:
+            expected_ids, expected_items = binding["parent_ids"], snapshot["upstream"]
+        else:
+            expected_ids, expected_items = [binding["parent_id"]], [snapshot["upstream"]]
+        if expected_ids != _parent_ids(receipts[-1]) or expected_items != observations:
+            raise ValueError("Recorded evidence differs from the supplied observations")
 
 
 @dataclass(frozen=True)

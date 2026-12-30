@@ -261,6 +261,30 @@ python3 -m palamedes planning-verify --mission mission.json \
   --generation generation.json --receipt receipt.json --context-file context.txt
 ```
 
+기획할 때 인용한 근거를 따로 보관했다면 `planning-verify --evidence`나 Python의
+`expected_evidence`로 대조합니다. 아래에서 `saved_observations`는 수집 집계와
+Quant 관찰을 기획에 넘긴 순서로 저장한 자료입니다. `summary`는 기획 영수증 파일을
+읽은 값이고, `policy`는 위에서 두 분야를 모두 요구한 정책입니다.
+
+```python
+from palamedes_planning_brief import verify_planning_generation
+from palamedes_sdk.modules import ObservationSet
+
+original = ObservationSet.from_dict(saved_observations)
+report = verify_planning_generation(
+    generation, summary["receipt"], summary["receipt_id"],
+    parents=summary["parents"], mission_record=mission,
+    expected_evidence=original, source_policy=policy,
+)
+assert report["evidence_checked"] and report["source_policy_checked"]
+```
+
+단일 출처는 `Observation`이나 호스트가 보관하는 `Outcome`을 전달합니다.
+다른 모듈도 `verify_parent_observations`에 같은 인자를 쓸 수 있습니다.
+문장과 근거 ID가 같아도 다른 영수증이나 순서를 제시하면 호스트의 판정 함수를
+호출하기 전에 중단합니다. 따로 대조하지 않은 경우 `evidence_checked`는 생략됩니다.
+이 검사는 현재 이용권이나 저장 파일의 상태를 다시 조회하지 않습니다.
+
 `valid`와 `structurally_valid`는 문서 구조와 저장 기록을 검사한 결과입니다.
 새 기획 기록의 `planning_inputs`에는 맥락 원문 대신 지문과 기획 단계, 규모,
 검토 깊이, 호출 한도가 들어갑니다. `inputs_checked`는 원래 미션, 맥락, 기획
