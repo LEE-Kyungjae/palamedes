@@ -131,6 +131,22 @@ such as “Stop here if the backtest fails.” keeps the backtest technique.
 These rules affect prompt review. The host handles cancellation of planning
 or work already in progress.
 
+With both domains enabled, “Check citation accuracy, data vintages and row-level
+validation.” suggests three techniques. Each host still needs to run its own checks.
+
+| Technique | What to verify |
+| --- | --- |
+| Planning · [Citation Verification](../palamedes_sdk/modules.py) | Compare the statement, evidence ID and ordered source receipts with an independent copy. Assess the conclusion separately. |
+| Quant · [Data Vintage](../palamedes_sdk/quant_research.py) | Distinguish releases of the same observation. Check publication and collection times against the cutoff. When using a ledger, also check registration time. |
+| Collection · [Row-Level Validation](../palamedes_sdk/dataground_artifacts.py) | Compare registered fields at the specified record index with the ingested row. A file check alone leaves the row unverified. |
+
+For this request, `--expert-depth 2 --expert-term-limit 2` takes at least seven
+calls, including `D2b` to narrow the three candidates. “Defer citation verification.
+Check data vintages and row-level validation.” leaves two candidates and takes
+at least six calls. “Do not postpone the backtest.” keeps the backtest in scope.
+After upgrading, rerun `prompt-preview` to check the terms and call budget. Keep
+the original catalog and selection rules to replay a saved module review.
+
 The selector checks for list punctuation, conjunctions and instructions within
 192 characters of each cue. For long requests, put each preservation rule in
 `constraints` and list out-of-scope items separately in `non_goals`. If the

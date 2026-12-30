@@ -4,6 +4,12 @@ from .expert_prompt import SelectionContext, Technique, expert_prompt, merge_tec
 from .term_matching import DEFAULT_CANDIDATE_LIMIT
 
 
+def _verification_cues(*targets: tuple[str, str]) -> str:
+    """Export both Korean noun phrases and object forms as ordinary literal TSV cues."""
+    return "|".join(f"{noun}{suffix} {verb}" for noun, particle in targets
+                    for suffix in ("", particle) for verb in ("검증", "대조"))
+
+
 _GATE = Technique(
     "planning", "Decision Gate", "의사결정|승인 조건|중단 조건|통과 기준|go/no-go|stop condition|approval criteria",
     "Define the decision, evidence required and outcomes for both branches.",
@@ -37,6 +43,16 @@ PLANNING = (
               "필수 조건을 적용한 뒤 비용과 위험, 복구 가능성을 같은 기준으로 비교한다",
               "선택한 근거와 결론이 바뀌는 조건을 기록한다",
               "https://www.nasa.gov/reference/6-8-decision-analysis/"),
+    Technique("planning", "Citation Verification",
+              _verification_cues(("인용", "을"), ("인용문", "을"), ("인용 근거", "를"),
+                                 ("인용 원문", "을"), ("인용 출처", "를"), ("근거 문장", "을"))
+              + "|verify citations|verify the citations|verify the citation|verify each citation|"
+              "check citations|check the citations|check the citation|check each citation|"
+              "citation accuracy|citation sources|verify the cited statements|"
+              "cited statements against their original sources",
+              "기획에 인용한 문장과 근거 ID를 별도 보관한 원문과 대조하고 직접 인용한 실행 기록의 순서를 확인한다",
+              "인용문이 같아도 다른 실행 기록으로 바뀌면 거부한다. 원문과 일치해도 주장의 타당성은 따로 판단한다",
+              "palamedes_sdk/modules.py#verify_parent_observations"),
 )
 
 QUANT = (
@@ -67,6 +83,15 @@ QUANT = (
               "자릿수 차이가 큰 두 수와 값이 1만큼 다른 큰 정수 쌍으로 검산한다. "
               "입력 전에 반올림으로 잃은 자릿수는 복원할 수 없다",
               "https://docs.python.org/3/library/decimal.html"),
+    Technique("quant", "Data Vintage",
+              "정정 전 값|정정 전 수치|정정 전 지표|정정 후 지표|수정 전 지표|정정본 반영 시점|정정값 반영 시점|"
+              "첫 발표값|최초 발표값|당시 발표값|최초 발표치|지표 정정 이력|통계 정정 이력|"
+              "data vintages|release vintage|vintage dates|unrevised values|unrevised data|first release values|"
+              "latest revision to the first release|revision history for this indicator|"
+              "original release with the revised observation",
+              "같은 관측 시점의 최초 발표값과 정정값을 구분하고 기준 시각까지 공개·수집된 버전을 고른다",
+              "원장을 쓰면 등록 시각도 확인한다. 정정본을 사용할 수 있게 된 직전과 직후를 재현해 선택된 버전과 값을 대조한다",
+              "https://fred.stlouisfed.org/docs/api/fred/series_observations.html#vintage_dates"),
 )
 
 COLLECTION = (
@@ -98,6 +123,17 @@ COLLECTION = (
               "미등록 파일, 파일이 없는 등록 내역, 누락 레코드, 중복 경로, 부분 파일과 손상을 따로 센다. "
               "개별 자료를 사용할 때는 해당 원본을 다시 확인한다",
               "DataGround airflow/dags/utils/storage_contract.py#assess_storage_reconciliation"),
+    Technique("collection", "Row-Level Validation",
+              _verification_cues(("원본 행", "을"), ("원본 레코드", "를"), ("적재 행", "을"),
+                                 ("적재한 행", "을"), ("적재된 행", "을"))
+              + "|등록 필드와 원본 값|원본 필드와 등록값|적재한 행을 원본과 대조|"
+              "원본과 적재 행|원본 행과 적재 행|적재 행과 원본 행|row validation|row level validation|"
+              "stored row against the raw file|registered fields with the source row|"
+              "ingested row against the source|source row against the imported row|"
+              "each row against the source|source and target rows",
+              "저장한 원본의 레코드 위치에서 등록된 필드만 읽고 적재한 행의 같은 필드와 대조한다",
+              "파일이 같아도 다른 행을 가리키거나 필드가 없거나 값이 다르면 거부한다. 파일만 검사했다면 행은 미검증으로 남긴다",
+              "palamedes_sdk/dataground_artifacts.py#StoredArtifactCheck"),
 )
 
 
