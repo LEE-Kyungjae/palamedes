@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime
+from functools import partial
 import re
+from typing import Optional
 
 from palamedes_observe import fingerprint
 
 from .dataground_artifacts import StoredArtifactCheck, check_delivery_reference, delivery_manifest, valid_stored_checks
 from .expert_domains import COLLECTION, QUANT
+from .expert_prompt import SelectionContext
+from .expert_review import ModuleReview, verify_module_prompt
 from .modules import InputChecks, Module, SourcePolicy, _fingerprint_id, run_module
 
 
@@ -451,25 +455,50 @@ def quant_module(from_capture, *, require_entitlement=None, stored_artifact=None
                   check_parent=_check_collection_parent)
 
 
-def _collect_capture(capture, artifact, capture_record, verify_link, record):
+def _reviewed_step(module, default_request, review):
+    """Check both hosts' policy before reading a row, resolving a reference or writing receipts."""
+    if review is None:
+        return partial(run_module, module, default_request)
+    if (not isinstance(review, ModuleReview) or not isinstance(review.packet, dict)
+            or not isinstance(review.expected_preview, dict) or not isinstance(review.selection, SelectionContext)):
+        raise ValueError("Expected a module review with a packet and preview")
+    saved = deepcopy(review)
+    verify_module_prompt(module, saved.request, saved.packet, selection=saved.selection,
+                         expected_preview=saved.expected_preview)
+    # run_module rechecks the same snapshot and binds each receipt to it.
+    return partial(run_module, module, saved.request, prepared_prompt=saved.packet,
+                   selection=saved.selection, expected_preview=saved.expected_preview)
+
+
+def _collection_step(verify_link, review):
+    return _reviewed_step(collection_module(verify_link), "Source Capture", review)
+
+
+def _quant_step(from_capture, require_entitlement, stored_artifact, review):
+    module = quant_module(from_capture, require_entitlement=require_entitlement, stored_artifact=stored_artifact)
+    return _reviewed_step(module, "Point-in-Time Analysis", review)
+
+
+def _collect_capture(capture, artifact, capture_record, collect, record):
     source_inputs = {"capture": capture, "artifact": artifact}
     if capture_record is not None:
         source_inputs["capture_record"] = capture_record
-    return run_module(collection_module(verify_link), "Source Capture", source_inputs, record=record)
+    return collect(source_inputs, record=record)
 
 
-def _convert_capture(source, row, *, cutoff, from_capture, record, use, require_entitlement, stored_artifact):
+def _convert_capture(source, row, *, cutoff, convert, record, use):
     inputs = {"row": row, "cutoff": cutoff}
     if use is not None:
         inputs["use"] = use
-    module = quant_module(from_capture, require_entitlement=require_entitlement, stored_artifact=stored_artifact)
-    return run_module(module, "Point-in-Time Analysis", inputs, parent=source, record=record)
+    return convert(inputs, parent=source, record=record)
 
 
 def capture_to_quant(capture, artifact, row, *, cutoff, verify_link, from_capture, record,
-                     use=None, require_entitlement=None, stored_artifact=None, capture_record=None):
+                     use=None, require_entitlement=None, stored_artifact=None, capture_record=None,
+                     collection_review: Optional[ModuleReview] = None, quant_review: Optional[ModuleReview] = None):
     """Verify the link before invoking the investment adapter. No trading or ingestion."""
+    collect = _collection_step(verify_link, collection_review)
+    convert = _quant_step(from_capture, require_entitlement, stored_artifact, quant_review)
     row, use = deepcopy(row), deepcopy(use)
-    source = _collect_capture(capture, artifact, capture_record, verify_link, record)
-    return _convert_capture(source, row, cutoff=cutoff, from_capture=from_capture, record=record,
-                            use=use, require_entitlement=require_entitlement, stored_artifact=stored_artifact)
+    source = _collect_capture(capture, artifact, capture_record, collect, record)
+    return _convert_capture(source, row, cutoff=cutoff, convert=convert, record=record, use=use)

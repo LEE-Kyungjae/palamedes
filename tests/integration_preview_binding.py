@@ -9,9 +9,10 @@ from investment_intelligence.adapters.dataground import DataGroundEvidenceAdapte
 import integration_capture_reference
 from palamedes_observe import fingerprint
 from palamedes_planning_brief import generate_planning_brief, preview_planning_prompt, verify_planning_generation
+from palamedes_sdk.capture_reference import capture_for_quant
 from palamedes_sdk.context_binding import context_binding
 from palamedes_sdk.evidence_modules import collection_module, quant_module
-from palamedes_sdk.expert_review import prepare_module_prompt, preview_module_prompt, verify_module_prompt
+from palamedes_sdk.expert_review import ModuleReview, prepare_module_prompt, preview_module_prompt, verify_module_prompt
 from palamedes_sdk.modules import Observation, SourcePolicy, run_module
 from test_expert_prompt import RecordingProvider
 from test_expert_review import StageProvider
@@ -19,6 +20,46 @@ from test_planning_evidence import cite
 
 
 class PreviewHostTests(unittest.TestCase):
+    def test_independent_hosts_keep_reviews_private_when_reopening_a_capture(self):
+        source = integration_capture_reference.ReferenceHostTests()
+        self.addCleanup(source.doCleanups)
+        source.setUp()
+        host = source.host
+
+        def prepare(module, request):
+            saved = []
+            options = dict(depth=3, diagnostic=True, max_calls=7)
+            prepare_module_prompt(module, request, StageProvider(repair=True), checkpoint=saved.append, **options)
+            prefix = saved[4]
+            preview = preview_module_prompt(module, request, resume=prefix, **options)
+            sender = StageProvider()
+            packet = prepare_module_prompt(module, request, sender, resume=prefix, expected_preview=preview, **options)
+            self.assertEqual(sender.calls, ["D7", "D6b"])
+            return ModuleReview(request, packet, preview)
+
+        first = prepare(collection_module(source.link), "Source Capture host-only")
+        adapter = quant_module(DataGroundEvidenceAdapter.from_capture, stored_artifact=source.check)
+        second = prepare(adapter, "Point-in-Time Analysis host-only")
+        message = capture_for_quant(
+            host.capture, host.artifact, host.row, collection_review=first,
+            verify_link=source.link, record=host.records.append,
+            store=lambda identity, result, row: source.saved.__setitem__(identity, json.dumps([vars(result), row])),
+        )
+        self.assertEqual(set(message), {"contract", "reference_id"})
+        self.assertEqual(host.records[0]["module_preview_id"], fingerprint(first.expected_preview))
+        source.read.assert_not_called()
+        outcome, parent = source.convert(json.loads(json.dumps(message)), quant_review=second)
+        verify_module_prompt(adapter, second.request, second.packet,
+                             expected_preview=second.expected_preview, outcome=outcome)
+        packet = outcome.export_observation(parents=[parent])
+        for marker in ("host-only", "private-marker", "storage_uri", "review_resume", "checkpoint_id"):
+            self.assertNotIn(marker, str([message, packet]))
+        host.plan(outcome)
+        host.path.write_bytes(host.path.read_bytes().replace(b"100", b"101"))
+        with self.assertRaisesRegex(ValueError, "Stored bytes"):
+            source.convert(message, quant_review=second)
+        self.assertEqual((source.link.call_count, source.read.call_count, host.calls.count("quant")), (1, 2, 1))
+
     def test_checked_reviews_and_stored_evidence_reach_the_planning_consumer(self):
         source = integration_capture_reference.ReferenceHostTests()
         self.addCleanup(source.doCleanups)

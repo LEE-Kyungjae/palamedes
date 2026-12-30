@@ -20,6 +20,16 @@ _CHECKPOINT = "palamedes-review-checkpoint/1"
 _PACKET = "palamedes-module-prompt/1"
 
 
+@dataclass(frozen=True, repr=False)
+class ModuleReview:
+    """Private host inputs for one reviewed request. Keep these off the capture wire."""
+
+    request: str
+    packet: dict
+    expected_preview: dict
+    selection: SelectionContext = SelectionContext()
+
+
 @dataclass(frozen=True)
 class ReviewBudget:
     """Total calls including the host's reserved calls and any completed review stages."""

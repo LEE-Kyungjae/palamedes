@@ -192,6 +192,43 @@ compare private copies after the source policy passes. Return `None` or
 record checks and file metadata before any reader or adapter call. Consumers
 of observations cannot register this callback.
 
+### Use a separate review on each capture host
+
+Run `preview_module_prompt` and `prepare_module_prompt` on each host. Use
+`collection_module(verify_link)` on the first host and
+`quant_module(from_capture, stored_artifact=check)` on the second. Only
+`message` crosses the boundary. Here `check` is the file checker registered by
+the Quant host. If you supplied a custom `selection`, pass the same context
+as the fourth argument to `ModuleReview`.
+
+```python
+from palamedes_sdk.capture_reference import capture_for_quant, quant_from_reference
+from palamedes_sdk.expert_review import ModuleReview
+
+collection_review = ModuleReview(collect_request, collect_packet, collect_preview)
+message = capture_for_quant(
+    capture, artifact, row, verify_link=verify_link, record=record_collection,
+    store=store, collection_review=collection_review,
+)
+
+quant_review = ModuleReview(quant_request, quant_packet, quant_preview)
+result, parent = quant_from_reference(
+    message, resolve=resolve, cutoff=cutoff, from_capture=from_capture,
+    record=record_quant, quant_review=quant_review, stored_artifact=check,
+)
+```
+
+For a single host, pass `collection_review`, `quant_review` or both to
+`capture_to_quant` or `capture_batch_to_quant`. The SDK checks the supplied
+reviews before resolving a reference or iterating the batch. A failure here
+produces no host calls or receipts. Each row uses the same snapshot of the
+batch reviews.
+
+Keep review inputs on their respective hosts. Changing the collection review
+changes the collection receipt and reference ID. Changing the Quant review
+leaves the reference intact. Each use still checks any required entitlement
+and stored file. Sharing an observation with a model requires separate permission.
+
 ### Choosing which producer versions to accept
 
 To accept only observations from Quant 2 and 3, pass

@@ -178,6 +178,42 @@ python3 palamedes.py planning-verify --mission "$run/plan/mission.json" \
 Quant는 파일을 읽거나 변환하기 전에 수집이 시작점인지 확인하고 근거 ID, 연결 보고서,
 원본 행 검사 내역과 파일 정보를 대조합니다. 인용문만 받는 모듈에는 이 함수를 등록할 수 없습니다.
 
+### 수집과 Quant에서 각자 검토한 요청 쓰기
+
+각 호스트에서 `preview_module_prompt`와 `prepare_module_prompt`로 요청을 검토합니다.
+첫 호스트는 `collection_module(verify_link)`를 사용하고, 두 번째 호스트는
+`quant_module(from_capture, stored_artifact=check)`를 사용합니다. 양쪽이 공유하는
+값은 `message`뿐입니다. 아래 예제에서는 Quant가 등록한 파일 검사기를 `check`로
+표기했습니다. 검토할 때 기법 선택 조건을 지정했다면 같은 `selection`을
+`ModuleReview`의 네 번째 인자로 넘기세요.
+
+```python
+from palamedes_sdk.capture_reference import capture_for_quant, quant_from_reference
+from palamedes_sdk.expert_review import ModuleReview
+
+collection_review = ModuleReview(collect_request, collect_packet, collect_preview)
+message = capture_for_quant(
+    capture, artifact, row, verify_link=verify_link, record=record_collection,
+    store=store, collection_review=collection_review,
+)
+
+quant_review = ModuleReview(quant_request, quant_packet, quant_preview)
+result, parent = quant_from_reference(
+    message, resolve=resolve, cutoff=cutoff, from_capture=from_capture,
+    record=record_quant, quant_review=quant_review, stored_artifact=check,
+)
+```
+
+한 호스트가 두 단계를 모두 맡으면 `capture_to_quant`나 `capture_batch_to_quant`에
+`collection_review`와 `quant_review`를 전달합니다. 한쪽만 검토해도 됩니다.
+검토본을 지정한 요청은 참조를 조회하거나 일괄 입력을 읽기 전에 검사합니다.
+이때 실패하면 아직 호스트를 호출하지 않았으므로 실행 기록도 없습니다.
+일괄 처리에서는 처음 확인한 검토본을 모든 행에 적용합니다.
+
+검토 조건은 호스트에 두세요. 수집 검토본이 달라지면 수집 실행 기록과 참조 ID도
+달라집니다. Quant의 검토본은 수집 참조에 영향을 주지 않습니다. 검토에 통과해도
+자료 이용 권한과 원본은 매번 확인합니다. 모델에 관찰을 보낼 권한은 따로 확인하세요.
+
 ### 근거를 제공할 모듈 버전 지정하기
 
 기획에 Quant 2와 3의 관찰만 받으려면 `prompt-preview`, `planning-brief`, `planning-verify`에

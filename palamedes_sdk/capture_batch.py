@@ -8,7 +8,8 @@ from typing import Callable, Iterable, Optional
 
 from palamedes_observe import fingerprint
 
-from .evidence_modules import capture_to_quant
+from .evidence_modules import _collect_capture, _collection_step, _convert_capture, _quant_step
+from .expert_review import ModuleReview
 from .modules import Outcome, _check_data, verify_receipt_chain
 from .recording import Recorder, require_recorder
 
@@ -70,6 +71,7 @@ def _unique_submissions(submissions):
 def capture_batch_to_quant(
     submissions: Iterable[CaptureSubmission], *, cutoff: str, verify_link: Callable,
     from_capture: Callable, record: Recorder, require_entitlement=None, stored_artifact=None,
+    collection_review: Optional[ModuleReview] = None, quant_review: Optional[ModuleReview] = None,
 ) -> CaptureBatch:
     """Check one finite batch. Each run rechecks access, file contents and the decision cutoff.
 
@@ -77,6 +79,8 @@ def capture_batch_to_quant(
     keeps its individual receipts even if a later item fails. Only a complete batch is returned.
     """
     require_recorder(record)
+    collect = _collection_step(verify_link, collection_review)
+    convert = _quant_step(from_capture, require_entitlement, stored_artifact, quant_review)
     pending, order = _unique_submissions(submissions)
     identities, by_evidence = {}, {}
     receipts = []
@@ -87,11 +91,8 @@ def capture_batch_to_quant(
 
     for key, (_, item) in pending.items():
         receipts.clear()
-        result = capture_to_quant(
-            item.capture, item.artifact, item.row, cutoff=cutoff, verify_link=verify_link,
-            from_capture=from_capture, record=remember, capture_record=item.capture_record,
-            use=item.use, require_entitlement=require_entitlement, stored_artifact=stored_artifact,
-        )
+        source = _collect_capture(item.capture, item.artifact, item.capture_record, collect, remember)
+        result = _convert_capture(source, item.row, cutoff=cutoff, convert=convert, record=remember, use=item.use)
         verify_receipt_chain(receipts, result.receipt_id)
         identity = result.checked_output("quant")["evidence_id"]
         if identity != result.receipt["evidence_ids"][0]:
