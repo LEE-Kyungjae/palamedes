@@ -491,7 +491,7 @@ Python에서는 `generate_planning_brief`와 `verify_planning_generation`에
 
 ### 공통 용어표와 모듈 용어표 함께 쓰기
 
-기획에는 기법 5개, Quant에는 4개, 수집에는 5개가 내장돼 있습니다.
+설치한 버전에서 제공하는 기법과 분야별 개수는 아래 `expert-catalog` 명령으로 확인하세요.
 기획은 [대안 비교](https://www.nasa.gov/reference/6-8-decision-analysis/)에 쓸 기준을 정하고,
 Quant는 [시계열 교차 검증](https://otexts.com/fpp3/toolbox.html#sec-tscv)으로 학습 구간과 예측 기간을 대조하도록 안내합니다.
 수치 정밀도 오류를 진단할 때는 [십진수 연산](https://docs.python.org/3/library/decimal.html)으로
@@ -506,6 +506,19 @@ Quant는 [시계열 교차 검증](https://otexts.com/fpp3/toolbox.html#sec-tscv
 python3 -m palamedes prompt-preview --mission mission.json \
   --expert-domain quant --expert-domain collection \
   --expert-catalog shared.tsv --expert-catalog research.tsv
+```
+
+분야 이름과 버전은 대소문자와 내부 공백까지 그대로 비교합니다. 앞뒤에 공백이 있으면
+`Module` 등록 단계에서 거부합니다. 이전 실행 기록은 원문대로 읽으며, 공백을 뺀
+이름이나 버전으로 출처 정책을 통과할 수 없습니다.
+
+[새 분야 연동 예제](../tests/test_custom_module.py)에서 `audit` 호스트는 두 목록의
+ID가 각각 고유한지 확인하고 누락 건수를 계산합니다. 기획은 `audit` 버전 `1`에서
+`unique_ids` 검사를 마친 결과만 인용합니다. 개별 ID는 호스트에 남습니다.
+저장소 루트에서 모델이나 외부 서비스 없이 예제를 실행할 수 있습니다.
+
+```sh
+python3 -m unittest discover -s tests -p test_custom_module.py
 ```
 
 선택한 분야에서만 항목을 합칩니다. 기법 이름은 대소문자와 연속 공백을 정규화해

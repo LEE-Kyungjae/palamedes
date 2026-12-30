@@ -54,6 +54,11 @@ def merge_techniques(items: Iterable[Technique]) -> tuple[Technique, ...]:
     return tuple(merged.values())
 
 
+def _valid_module_identifier(value: object) -> bool:
+    """Names and versions are compared verbatim in previews, receipts and source policies."""
+    return isinstance(value, str) and bool(value) and value == value.strip()
+
+
 @dataclass(frozen=True)
 class PromptProfile:
     """A module's technique selection rules, usable before its host is available."""
@@ -63,13 +68,13 @@ class PromptProfile:
     supporting_domains: tuple[str, ...] = ()
 
     def __post_init__(self):
-        if not isinstance(self.domain, str) or not self.domain.strip():
-            raise ValueError("Expected a module domain")
+        if not _valid_module_identifier(self.domain):
+            raise ValueError("Expected a module domain without surrounding whitespace")
         if isinstance(self.supporting_domains, str):
             raise ValueError("Supporting domains must be a sequence of names")
         object.__setattr__(self, "techniques", tuple(self.techniques))
         object.__setattr__(self, "supporting_domains", tuple(self.supporting_domains))
-        if not all(isinstance(name, str) and name.strip() for name in self.supporting_domains):
+        if not all(_valid_module_identifier(name) for name in self.supporting_domains):
             raise ValueError("Invalid supporting domain")
         if not all(isinstance(item, Technique) for item in self.techniques):
             raise ValueError("Expected module techniques")
