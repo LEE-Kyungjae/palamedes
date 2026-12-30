@@ -47,16 +47,26 @@ Use this example only when both source domains and the calculation may be shared
 - Quant replays a comparison with `quant-verify`, exports the ordered pair as `pair.json` and checks `calculation.json` with `--evidence pair.json --context-file calculation.json`. Receive the resulting `quant-check.json` through a trusted channel. The binding checks consistency and cannot authenticate the sender.
 - DataGround uses `storage-verify` at the approved cutoff to export `storage.json`. The observation covers inventory counts. It does not establish that any specific file is valid. Keep raw captures and the private reports with their producers.
 
-Check that all three commands support `--require-evidence-check`. This example requires storage counts on every direct collection receipt. For a task that also needs the registered fields checked against the original JSON row, allow only Quant 3 and add `--require-evidence-check quant registered_fields_at_stored_record_index`. Confirm that each Quant input qualifies before generation. A policy change requires a fresh preview.
+Check that the installed commands support `--require-evidence-check`. This example requires storage counts on every direct collection receipt. For a task that also needs the registered fields checked against the original JSON row, allow only Quant 3 and add `--require-evidence-check quant registered_fields_at_stored_record_index`. Confirm that each Quant input qualifies before generation. A policy change requires a fresh preview.
 
-Run the following in a dedicated shell. The positional arguments hold the shared evidence settings for all three commands. Start with a fresh directory for each attempt so redirections cannot replace earlier results.
+Run these commands in a dedicated shell. Start with a fresh directory for each attempt so redirections cannot replace earlier results. The first step checks the incoming files without a mission, model or workspace. Omit `--evidence-summary` if producer names and check labels must stay private.
+
+If you have independently trusted receipt IDs, add `--expect-receipt-id` once per observation to the first `set --` command, in source order. Keep those arguments for every step so each command checks the files it consumes. Never take the IDs from the files under review.
+
+```sh
+set -- --evidence pair.json --evidence storage.json \
+  --evidence-from quant 2 --evidence-from quant 3 --evidence-from collection storage-reconciliation/1 \
+  --require-evidence-domain quant --require-evidence-check collection storage_reconciliation_counts
+python3 -m palamedes evidence-verify "$@" --evidence-summary
+```
+
+Stop if verification fails. Expect three direct observations in order, two from Quant and one from collection. This step checks the records without repeating the producer's checks. If the task was to inspect incoming evidence only, stop here.
+
+Keep the same ordered evidence and policy for preview, generation and replay. Check the calculation binding at the Planning boundary.
 
 ```sh
 binding="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["context_binding"])' < quant-check.json)"
-set -- --mission mission.json --evidence pair.json --evidence storage.json \
-  --context-file calculation.json --expect-context-binding "$binding" \
-  --evidence-from quant 2 --evidence-from quant 3 --evidence-from collection storage-reconciliation/1 \
-  --require-evidence-domain quant --require-evidence-check collection storage_reconciliation_counts
+set -- --mission mission.json "$@" --context-file calculation.json --expect-context-binding "$binding"
 python3 -m palamedes prompt-preview "$@" --expert-domain quant --expert-domain collection \
   --expert-candidate-limit 6 --expert-term-limit 3 --expert-depth 2 --max-calls 9 \
   --planning-stage direction > preview.json

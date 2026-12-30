@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, Optional, Union
 
 from palamedes_sdk.attempt_budget import _reserve_provider_attempt, open_attempt_budget
 from palamedes_sdk.context_binding import _require_recorded_binding, require_context_binding
+from palamedes_sdk.evidence_cli import read_evidence_files, source_policy_from_args
 from palamedes_sdk.expert_catalog import read_catalogs
 from palamedes_sdk.expert_review import _preview_resume, _require_preview, preview_module_prompt, run_prompt_review
 from palamedes_sdk.review_summary import _planning_review_summary
@@ -27,7 +28,7 @@ from palamedes_sdk.term_matching import DEFAULT_CANDIDATE_LIMIT, validate_candid
 from palamedes_sdk.token_usage import normalize_token_usage
 from palamedes_sdk.modules import (
     JOIN_CONTRACT, Module, Observation, ObservationSet, Outcome, SourcePolicy,
-    prepare_observation_inputs, run_module, verify_parent_observations,
+    prepare_observation_inputs, run_module, verify_observations, verify_parent_observations,
 )
 from palamedes_sdk.local_files import read_json_object, write_new_json
 from palamedes_sdk.plan_mission import planning_mission_from_plan
@@ -771,8 +772,8 @@ def cmd_prompt_preview(args: Any) -> None:
         raise ValueError("Provider options require a planning review checkpoint")
     bind = getattr(args, "bind_inputs", False) or any(
         getattr(args, key, None) is not None for key in
-        ("evidence", "evidence_from", "require_evidence_domain", "require_evidence_check", "context_file",
-         "plan_scale", "planning_stage", "expect_context_binding", "plan_file")
+        ("evidence", "evidence_from", "require_evidence_domain", "require_evidence_check", "expect_receipt_id",
+         "context_file", "plan_scale", "planning_stage", "expect_context_binding", "plan_file")
     )
     if args.module == "planning":
         mission, options, _ = _planning_command(args)
@@ -799,17 +800,7 @@ def cmd_prompt_preview(args: Any) -> None:
 
 
 def _source_policy(args) -> Optional[SourcePolicy]:
-    pairs = getattr(args, "evidence_from", None)
-    required = getattr(args, "require_evidence_domain", None)
-    checks = getattr(args, "require_evidence_check", None)
-    if pairs is None:
-        if required is not None:
-            raise ValueError("--require-evidence-domain needs allowed versions from --evidence-from")
-        if checks is not None:
-            raise ValueError("--require-evidence-check needs allowed versions from --evidence-from")
-        return None
-    return SourcePolicy(tuple(tuple(pair) for pair in pairs), required_domains=tuple(required or ()),
-                        required_checks=tuple(tuple(pair) for pair in checks or ()))
+    return source_policy_from_args(args)
 
 
 def cmd_planning_verify(args: Any) -> None:
@@ -821,7 +812,8 @@ def cmd_planning_verify(args: Any) -> None:
             context = Path(args.context_file).expanduser().read_text(encoding="utf-8")
         except (OSError, ValueError) as exc:
             raise ValueError(f"Cannot read planning context: {exc}") from exc
-    evidence = _read_evidence(args.evidence)[0] if getattr(args, "evidence", None) else None
+    evidence, _ = _read_evidence(getattr(args, "evidence", None),
+                                 expected_receipt_ids=getattr(args, "expect_receipt_id", None))
     report = verify_planning_generation(
         _read_object(args.generation), summary.get("receipt"), summary.get("receipt_id"),
         parents=summary.get("parents", ()), mission_record=_read_planning_mission(args),
@@ -836,27 +828,17 @@ def cmd_planning_verify(args: Any) -> None:
     print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
 
 
-def _read_evidence(paths):
-    observations = []
-    for path in paths if isinstance(paths, (list, tuple)) else [paths]:
-        source = _read_object(path)
-        group = source.get("observations")
-        count = len(group) if isinstance(group, list) else 1
-        if len(observations) + count > LANE_CAPS["knowledge"]:
-            raise ValueError("Too many source observations for the knowledge ledger")
-        if "observations" in source:
-            observations.extend(ObservationSet.from_dict(source).observations)
-        else:
-            if "output" in source:
-                if set(source) - {"receipt", "receipt_id", "output", "parents"}:
-                    raise ValueError("Ambiguous evidence input")
-                outcome = Outcome(source.get("receipt"), source["output"], source.get("receipt_id"))
-                source = outcome.export_observation(parents=source.get("parents", []))
-            observations.append(Observation.from_dict(source))
-    if len(observations) == 1:
-        item = observations[0]
-        return item, [*item.parents, item.receipt]
-    evidence = ObservationSet(tuple(observations))
+def _read_evidence(paths, *, expected_receipt_ids=None):
+    if not paths:
+        if expected_receipt_ids is not None:
+            raise ValueError("--expect-receipt-id requires --evidence")
+        return None, []
+    evidence = read_evidence_files(paths, reader=_read_object, max_count=LANE_CAPS["knowledge"])
+    if expected_receipt_ids is not None:
+        # Check the actual copy that this command will consume, even after a separate preflight.
+        verify_observations(evidence, expected_receipt_ids=expected_receipt_ids)
+    if isinstance(evidence, Observation):
+        return evidence, [*evidence.parents, evidence.receipt]
     return evidence, evidence.receipts()
 
 
@@ -864,9 +846,8 @@ def _planning_command(args):
     """Read each file once so the preview check and execution use the same data."""
     depth, domains, techniques = _expert_options(args, "planning")
     mission = _read_planning_mission(args)
-    evidence, parents = None, []
-    if getattr(args, "evidence", None):
-        evidence, parents = _read_evidence(args.evidence)
+    evidence, parents = _read_evidence(getattr(args, "evidence", None),
+                                       expected_receipt_ids=getattr(args, "expect_receipt_id", None))
     policy = _source_policy(args)
     if policy is not None:
         # Reject incompatible evidence before provider setup, including on preview resume.

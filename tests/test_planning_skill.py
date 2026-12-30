@@ -66,14 +66,15 @@ class PlanningSkillTests(unittest.TestCase):
         parser = build_parser()
         for tokens in command_lines("module-planning.md"):
             if tokens[:2] == ["set", "--"]:
-                shared = [binding if arg == "$binding" else arg for arg in tokens[2:]]
+                shared = [binding if arg == "$binding" else arg for token in tokens[2:]
+                          for arg in (shared if token == "$@" else [token])]
                 continue
             flags = [item for token in tokens[3:] for item in (shared if token == "$@" else [token])]
             redirect = flags[-1] if flags[-2] == ">" else None
             if redirect:
                 flags = flags[:-2]
             self.assertIn(redirect, (None, "preview.json", "receipt.json"))
-            self.assertIn(flags[0], ("prompt-preview", "planning-brief", "planning-verify"))
+            self.assertIn(flags[0], ("evidence-verify", "prompt-preview", "planning-brief", "planning-verify"))
             args = parser.parse_args([str(root / arg) if arg in {
                 "mission.json", "request.txt", "pair.json", "storage.json", "calculation.json", "preview.json",
                 "generation.json", "review", "receipt.json",
@@ -98,6 +99,13 @@ class PlanningSkillTests(unittest.TestCase):
                 self.assertEqual(create.call_count, int(args.command == "planning-brief"))
             commands.append(args.command)
             data = json.loads(stream.getvalue())
+            if args.command == "evidence-verify":
+                self.assertFalse((root / "preview.json").exists())
+                self.assertEqual(data["source_count"], 3)
+                self.assertTrue(data["source_policy_checked"])
+                self.assertFalse(data["receipt_ids_checked"])
+                self.assertFalse(data["execution_authority_issued"])
+                incoming = data["evidence_summary"]
             if args.command == "prompt-preview" and args.module != "planning":
                 versions[args.module] = data["module_version"]
                 self.assertEqual(data["depth"], 2)
@@ -105,10 +113,13 @@ class PlanningSkillTests(unittest.TestCase):
             if redirect:
                 write_new_json(root / redirect, data)
         self.assertEqual(versions, {"collection": "1", "quant": "3"})
-        self.assertEqual(commands, ["prompt-preview"] * 4 + ["planning-brief", "planning-verify"])
+        self.assertEqual(commands, ["prompt-preview"] * 3 + [
+            "evidence-verify", "prompt-preview", "planning-brief", "planning-verify",
+        ])
         self.assertEqual(len(list((root / "review").glob("*.json"))), 5)
         self.assertEqual(data["review_summary"]["selected_terms"], terms[3:])
         sources = data["evidence_summary"]["direct_sources"]
+        self.assertEqual(data["evidence_summary"], dict(incoming, supplied_evidence_checked=True))
         self.assertEqual([item["domain"] for item in sources], ["quant", "quant", "collection"])
         self.assertEqual([item["required_checks"] for item in sources], [[], [], ["storage_reconciliation_counts"]])
         self.assertEqual(sources[-1]["input_checks"], ["storage_reconciliation_counts", "storage_assessment_at_cutoff"])
