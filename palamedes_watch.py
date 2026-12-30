@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from palamedes_sdk.token_usage import normalize_token_usage
+from palamedes_sdk.token_usage import normalize_token_usage, summarize_token_usage
 from palamedes_observe import (
     bind_workspace,
     collect_observation,
@@ -279,11 +279,9 @@ class CountingProvider:
                 # expose the previous stream's report.
                 usage = {}
             self.last_usage = usage or None
-            if "total_tokens" in usage:
-                self.known_tokens += usage["total_tokens"]
-            else:
-                self.incomplete_token_calls += 1
-                self.known_tokens += usage.get("input_tokens", 0) + usage.get("output_tokens", 0)
+            counts = summarize_token_usage((usage,))
+            self.known_tokens += counts["known_tokens"] or 0
+            self.incomplete_token_calls += counts["incomplete_token_calls"] or 0
             for key, value in usage.items():
                 self.token_usage[key] = self.token_usage.get(key, 0) + value
             if self.incomplete_token_calls:

@@ -55,6 +55,23 @@ artifact로 저장되고 같은 cycle budget을 소비합니다. Provider 예외
 시도도 rejected paid artifact로 남아 usage에서 사라지지 않습니다. Resume은 원래
 provider/model identity와 동결 budget을 유지합니다.
 
+일반 실행과 제품 검토, `micro` 기획은 다음 호출 전에 지금까지 시도한 횟수와
+확인된 토큰 수를 대조합니다. 호출이 실패하면 시도 횟수에 포함합니다. 저장한
+응답을 재사용해도 횟수는 늘지 않습니다. 같은 실행을 다시 열면 저장된 한도를
+유지합니다. 한도가 없는 이전 형식의 기록에는 과거 한도를 추정해서 넣지 않습니다.
+
+공급자가 호출별 합계 또는 입력과 출력 양쪽을 보고하면 해당 호출의 총량을
+알 수 있습니다. 입력이나 출력만 보고하면 그만큼은 한도에서 뺍니다. 캐시 입력은
+따로 더하지 않습니다. 예를 들어 한도가 50이고 첫 호출에서 입력 80개만 확인되면
+다음 호출을 막고 Observatory에 `≥80`으로 표시합니다. 토큰 수를 전혀 모르면
+`—`, 합계가 0으로 확인되면 `0`으로 표시합니다. 한 번 시작한 호출은 한도를
+넘길 수 있습니다.
+
+`provider_usage.totals`에는 기존처럼 항목별 합을 저장합니다. 실행 전체의
+합계는 `provider_usage.token_accounting.total_tokens`에서 확인합니다.
+한 호출이라도 합계를 모르면 이 값은 `null`입니다. `known_tokens`는 확인한
+수량이고 `incomplete_token_calls`는 합계를 모르는 호출 수입니다.
+
 후보가 요구한 승인과 probe authority precondition은 봉인된 미해결 specialized authority
 gate로 컴파일됩니다. 선택된 제한 probe가 검토 가능한 draft가 될 수는 있지만 범용
 `/approve`는 전문 gate를 충족하거나 가격·보상·출시·구현·delivery를 승인할 수 없습니다.

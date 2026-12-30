@@ -58,6 +58,22 @@ JSON/schema attempts are retained as rejected paid artifacts instead of disappea
 from usage accounting. Resume keeps the original provider/model identity and frozen
 budget rather than relabelling the cycle.
 
+Ordinary, product and `micro` cycles check attempts and observed token counts before
+starting another call. A failed attempt counts once. Replaying a saved response adds
+no attempts. Reopening the same cycle keeps its saved ceilings. Older records with
+no saved ceilings cannot tell us what the original limits were.
+
+A call has a known total if the provider reports one or supplies both input and
+output counts. A single side counts toward the limit. Cached input never adds a
+second charge. With a 50-token ceiling, an initial report of 80 input tokens alone
+blocks the next call. Observatory shows `≥80` in this case, `—` for an unknown
+amount and `0` for a confirmed zero. A call already in progress can exceed the ceiling.
+
+`provider_usage.totals` keeps the legacy column sums. Use
+`provider_usage.token_accounting.total_tokens` for the cycle total. It is `null`
+if any call lacks a total. `known_tokens` gives the observed amount and
+`incomplete_token_calls` counts calls without a total.
+
 Candidate-required approvals and probe authority preconditions compile into sealed,
 unresolved specialized authority gates. A selected bounded probe may become a reviewable
 draft, but generic `/approve` cannot satisfy those specialized gates or authorize price,

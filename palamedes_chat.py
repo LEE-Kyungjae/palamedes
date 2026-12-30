@@ -236,6 +236,8 @@ def _legacy_provider_identity_is_safe(provider: Any) -> bool:
 def _provider_usage_summary(
     provider: Any, role_usage: List[Dict[str, Any]]
 ) -> Dict[str, Any]:
+    from palamedes_sdk.token_usage import summarize_token_usage
+
     totals: Dict[str, int] = {}
     roles = []
     for row in role_usage:
@@ -259,7 +261,10 @@ def _provider_usage_summary(
         "unmetered_calls": sum(
             row.get("custody") == "unmetered" for row in roles
         ),
+        # Preserve the per-field sums for existing readers. A partially
+        # reported call cannot contribute an exact total to that dictionary.
         "totals": totals,
+        "token_accounting": summarize_token_usage(row["usage"] for row in roles),
         "roles": roles,
     }
 
@@ -275,6 +280,49 @@ def _capture_provider_usage(provider: Any, role: str) -> Dict[str, Any]:
     if isinstance(json_custody, dict):
         row["json_custody"] = dict(json_custody)
     return row
+
+
+def _usage_before_call(provider: Any) -> Tuple[object, Dict[str, int]]:
+    prior = getattr(provider, "last_usage", None)
+    return prior, _normalize_token_usage(prior)
+
+
+def _failed_role_artifact(
+    provider: Any,
+    role: str,
+    error: Exception,
+    *,
+    before: Tuple[object, Dict[str, int]],
+    call_index: int,
+    started_at: str,
+    duration_ms: int,
+    prompt_fingerprint: str,
+) -> Dict[str, Any]:
+    """Record an attempted call without mistaking a previous report for a new one."""
+    usage = _capture_provider_usage(provider, role)
+    previous, counts = before
+    if getattr(provider, "last_usage", None) is previous and usage["usage"] == counts:
+        usage.update(usage={}, custody="unmetered")
+    artifact = {
+        "role": role,
+        "call_index": call_index,
+        "provider": provider.provider_name,
+        "model": provider.model,
+        "started_at": started_at,
+        "failed_at": utc_now(),
+        "duration_ms": duration_ms,
+        "prompt_fingerprint": prompt_fingerprint,
+        "failure": str(error),
+        "usage_custody": usage["custody"],
+        "attempted": True,
+    }
+    if isinstance(error, ValueError):
+        artifact["rejection_reason"] = str(error)
+    if usage["usage"]:
+        artifact["provider_usage"] = usage["usage"]
+    if "json_custody" in usage:
+        artifact["json_custody"] = usage["json_custody"]
+    return artifact
 
 
 @dataclass
@@ -1390,15 +1438,70 @@ def _precycle_usage_artifacts(
     return artifacts
 
 
+def _validate_cycle_budget(value: Any) -> Dict[str, int]:
+    if not isinstance(value, dict):
+        raise ValueError("cycle budget must be an object")
+    ceilings = {}
+    for key in ("provider_calls_max", "token_budget_high"):
+        if key in value:
+            if type(value[key]) is not int or value[key] < 0:
+                raise ValueError(f"cycle budget {key} must be a non-negative integer")
+            ceilings[key] = value[key]
+    return ceilings
+
+
+def _cycle_budget_for_resume(
+    existing: Optional[Dict[str, Any]], budget: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, int]]:
+    """An implicit checkpoint hit and an explicit resume have the same ceilings."""
+    supplied = None if budget is None else _validate_cycle_budget(budget)
+    if existing and "budget" in existing:
+        saved = _validate_cycle_budget(existing["budget"])
+        if supplied is not None and supplied != saved:
+            raise ValueError("resume budget must exactly match the original cycle")
+        return saved
+    return supplied
+
+
+def _cycle_token_accounting(cycle: Dict[str, Any]) -> Dict[str, Any]:
+    from palamedes_sdk.token_usage import summarize_token_usage
+
+    artifacts = _cycle_paid_artifacts(cycle)
+    counts = summarize_token_usage(item.get("provider_usage") for item in artifacts)
+    return dict(counts, provider_calls_spent=len(artifacts))
+
+
 def _cycle_budget_spent(cycle: Dict[str, Any]) -> Tuple[int, int]:
-    """Return provider calls and tokens already paid for by this cycle."""
-    spent_calls = 0
-    spent_tokens = 0
-    for artifact in _cycle_paid_artifacts(cycle):
-        spent_calls += 1
-        usage = _normalize_token_usage(artifact.get("provider_usage"))
-        spent_tokens += usage.get("total_tokens", 0)
-    return spent_calls, spent_tokens
+    """Gate the next role on attempts and the observed lower bound."""
+    counts = _cycle_token_accounting(cycle)
+    return counts["provider_calls_spent"], counts["known_tokens"] or 0
+
+
+def _check_cycle_budget(
+    cycle: Dict[str, Any], budget: Optional[Dict[str, int]], role: str,
+) -> None:
+    if not budget:
+        return
+    calls, tokens = _cycle_budget_spent(cycle)
+    label = "product cycle" if cycle.get("cycle_mode") == "product" else "cycle"
+    for field, spent, unit in (
+        ("provider_calls_max", calls, "provider-call"),
+        ("token_budget_high", tokens, "token"),
+    ):
+        if field in budget and spent >= budget[field]:
+            raise ValueError(
+                f"{label} {unit} budget exhausted before {role}: "
+                f"{spent}/{budget[field]} observed"
+            )
+
+
+def _progress_tokens(usage: object) -> str:
+    from palamedes_sdk.token_usage import summarize_token_usage
+
+    counts = summarize_token_usage((usage,))
+    if counts["total_tokens"] is not None:
+        return str(counts["total_tokens"])
+    return "unmetered" if counts["known_tokens"] is None else f"≥{counts['known_tokens']}"
 
 
 def _budget_overrun_message(
@@ -1410,7 +1513,9 @@ def _budget_overrun_message(
     it cannot know what a permitted role will cost, so the final total may still
     exceed the declared budget and must be disclosed rather than hidden.
     """
-    spent_calls, spent_tokens = _cycle_budget_spent(cycle)
+    counts = _cycle_token_accounting(cycle)
+    spent_calls = counts["provider_calls_spent"]
+    spent_tokens = counts["known_tokens"] or 0
     overruns = []
     declared_calls = budget.get("provider_calls_max")
     if (
@@ -1425,7 +1530,8 @@ def _budget_overrun_message(
         and not isinstance(declared_tokens, bool)
         and spent_tokens > declared_tokens
     ):
-        overruns.append(f"tokens {spent_tokens}>{declared_tokens}")
+        prefix = "≥" if counts["incomplete_token_calls"] else ""
+        overruns.append(f"tokens {prefix}{spent_tokens}>{declared_tokens}")
     if not overruns:
         return None
     return (
@@ -1446,7 +1552,7 @@ def _record_cycle_budget_accounting(
 
     if not isinstance(budget, dict):
         return
-    spent_calls, spent_tokens = _cycle_budget_spent(cycle)
+    counts = _cycle_token_accounting(cycle)
     overrun = _budget_overrun_message(cycle, budget)
     previous = cycle.get("budget_accounting")
     previous_message = (
@@ -1455,11 +1561,15 @@ def _record_cycle_budget_accounting(
         else ""
     )
     cycle["budget_accounting"] = {
-        "provider_calls_spent": spent_calls,
-        "tokens_spent": spent_tokens,
+        "provider_calls_spent": counts["provider_calls_spent"],
+        "tokens_spent": counts["total_tokens"],
+        "known_tokens": counts["known_tokens"],
+        "incomplete_token_calls": counts["incomplete_token_calls"],
         "provider_calls_max": budget.get("provider_calls_max"),
         "token_budget_high": budget.get("token_budget_high"),
-        "status": "overrun" if overrun else "within_preflight_ceiling",
+        "status": "overrun" if overrun else (
+            "incomplete" if counts["incomplete_token_calls"] else "within_preflight_ceiling"
+        ),
         "overrun_message": overrun or "",
     }
     if overrun and overrun != previous_message and progress:
@@ -1596,6 +1706,7 @@ def run_cognition_cycle(
         evidence_bundle_status = (
             "frozen_verified" if evidence_bundle is not None else "not_provided"
         )
+    budget = _cycle_budget_for_resume(existing, budget)
     cycle: Dict[str, Any] = {
         "cognition_cycle_version": "palamedes-cognition-cycle/2",
         "cognition_cycle_id": cycle_id,
@@ -1625,6 +1736,8 @@ def run_cognition_cycle(
         "selection_authority_role": "selector",
         "outcome_analyst_runs_before_outcome": False,
     }
+    if budget is not None:
+        cycle["budget"] = dict(budget)
     cycle_store.save(cycle)
     system = (
         "You are one bounded cognitive role inside Palamedes. Return exactly one "
@@ -1633,13 +1746,6 @@ def run_cognition_cycle(
     fresh_call_count = 0
     active_role = ""
     active_role_was_fresh = False
-
-    def report_budget_overrun() -> None:
-        if not budget or not progress:
-            return
-        overrun = _budget_overrun_message(cycle, budget)
-        if overrun:
-            progress(f"[{cycle_id}] {overrun}")
 
     def invoke(role: str, call_index: int, prompt: str) -> Dict[str, Any]:
         nonlocal fresh_call_count, active_role, active_role_was_fresh
@@ -1666,28 +1772,7 @@ def run_cognition_cycle(
                 if progress:
                     progress(f"[{cycle_id}] {role} {call_index}/5 checkpoint reused")
                 return dict(output)
-        if budget:
-            spent_calls, spent_tokens = _cycle_budget_spent(cycle)
-            call_ceiling = budget.get("provider_calls_max")
-            if (
-                isinstance(call_ceiling, int)
-                and not isinstance(call_ceiling, bool)
-                and spent_calls >= call_ceiling
-            ):
-                raise ValueError(
-                    f"cycle provider-call budget exhausted before {role}: "
-                    f"{spent_calls}/{call_ceiling} calls already paid"
-                )
-            token_ceiling = budget.get("token_budget_high")
-            if (
-                isinstance(token_ceiling, int)
-                and not isinstance(token_ceiling, bool)
-                and spent_tokens >= token_ceiling
-            ):
-                raise ValueError(
-                    f"cycle token budget exhausted before {role}: "
-                    f"{spent_tokens}/{token_ceiling} tokens already paid"
-                )
+        _check_cycle_budget(cycle, budget, role)
         # A blind retry re-samples the same contract violation. Carry the prior
         # machine-contract error so the role can correct its own output instead.
         prior_error = (retry_feedback or {}).get(role, "")
@@ -1702,14 +1787,22 @@ def run_cognition_cycle(
         role_started_monotonic = time.monotonic()
         if progress:
             progress(f"[{cycle_id}] {role} {call_index}/5 started")
+        before = _usage_before_call(provider)
+        fresh_call_count += 1
         try:
             output = _provider_json(provider, system=system, prompt=prompt)
-        except Exception:
+        except Exception as exc:
+            cycle["rejected_artifacts"].append(_failed_role_artifact(
+                provider, role, exc, before=before,
+                call_index=len(_cycle_paid_artifacts(cycle)) + 1,
+                started_at=role_started_at,
+                duration_ms=round((time.monotonic() - role_started_monotonic) * 1000),
+                prompt_fingerprint=hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+            ))
             if progress:
                 progress(f"[{cycle_id}] {role} {call_index}/5 failed")
             raise
         duration_ms = round((time.monotonic() - role_started_monotonic) * 1000)
-        fresh_call_count += 1
         active_role_was_fresh = True
         cycle["artifacts"].append(
             _role_artifact(
@@ -1726,10 +1819,11 @@ def run_cognition_cycle(
         cycle["provider_usage"] = _cognition_usage_summary(
             provider, _cycle_paid_artifacts(cycle)
         )
+        _record_cycle_budget_accounting(cycle, budget, progress=progress)
         cycle_store.save(cycle)
         if progress:
             usage = cycle["artifacts"][-1].get("provider_usage", {})
-            tokens = usage.get("total_tokens", "unmetered")
+            tokens = _progress_tokens(usage)
             progress(
                 f"[{cycle_id}] {role} {call_index}/5 completed "
                 f"in {duration_ms}ms · tokens={tokens}"
@@ -2209,8 +2303,8 @@ Host-owned authority boundaries and citation allowlists. Do not invent a new sou
             )
             contract["mission_id"] = f"mission-{governance_fingerprint[:12]}"
             contract["contract_fingerprint"] = governance_fingerprint
+        _record_cycle_budget_accounting(cycle, budget, progress=progress)
         cycle_store.save(cycle)
-        report_budget_overrun()
         return {"cycle": cycle, "contract": contract}
     except Exception as exc:
         retryable_schema_failure = (
@@ -2240,10 +2334,13 @@ Host-owned authority boundaries and citation allowlists. Do not invent a new sou
         cycle["status"] = "failed"
         cycle["failed_at"] = utc_now()
         cycle["failure"] = str(exc)
+        # This legacy field counts retained artifacts on failure. Attempted
+        # calls, including rejections, are recorded under provider_usage.
         cycle["live_model_call_count"] = len(cycle["artifacts"])
         cycle["provider_usage"] = _cognition_usage_summary(
             provider, _cycle_paid_artifacts(cycle)
         )
+        _record_cycle_budget_accounting(cycle, budget, progress=progress)
         cycle_store.save(cycle)
         if retryable_schema_failure:
             if progress:
@@ -2264,7 +2361,6 @@ Host-owned authority boundaries and citation allowlists. Do not invent a new sou
                 resume_cycle_id=cycle_id,
                 evidence_bundle=evidence_bundle,
             )
-        report_budget_overrun()
         raise
 
 
@@ -2832,15 +2928,7 @@ def run_partitioned_product_cycle(
                 raise ValueError(
                     "resume cannot attach new preparation calls to a frozen product cycle"
                 )
-            preserved_budget = existing.get("budget")
-            if not isinstance(preserved_budget, dict):
-                preserved_budget = {}
-            if budget is not None and dict(budget) != preserved_budget:
-                raise ValueError(
-                    "resume budget must exactly match the original product cycle"
-                )
-            budget = dict(preserved_budget)
-
+    budget = _cycle_budget_for_resume(existing, budget)
     supplied_precycle_artifacts = _precycle_usage_artifacts(
         precycle_provider_usage,
         provider=provider,
@@ -2996,22 +3084,12 @@ def run_partitioned_product_cycle(
             if progress:
                 progress(f"[{cycle_id}] {invocation_key} checkpoint reused")
             return dict(output)
-        if budget:
-            spent_calls, spent_tokens = _cycle_budget_spent(cycle)
-            call_limit = budget.get("provider_calls_max")
-            token_limit = budget.get("token_budget_high")
-            if isinstance(call_limit, int) and spent_calls >= call_limit:
-                raise ValueError(
-                    f"product cycle provider-call budget exhausted before {invocation_key}"
-                )
-            if isinstance(token_limit, int) and spent_tokens >= token_limit:
-                raise ValueError(
-                    f"product cycle token budget exhausted before {invocation_key}"
-                )
+        _check_cycle_budget(cycle, budget, invocation_key)
         if progress:
             progress(f"[{cycle_id}] {invocation_key} started")
         started_at = utc_now()
         started = time.monotonic()
+        before = _usage_before_call(provider)
         fresh_call_count += 1
         active_role_was_fresh = True
         try:
@@ -3025,28 +3103,14 @@ def run_partitioned_product_cycle(
                 prompt=prompt,
             )
         except Exception as exc:
-            duration_ms = round((time.monotonic() - started) * 1000)
-            usage = _capture_provider_usage(provider, role)
-            failed_artifact: Dict[str, Any] = {
-                "role": role,
-                "invocation_key": invocation_key,
-                "call_index": len(_cycle_paid_artifacts(cycle)) + 1,
-                "provider": provider.provider_name,
-                "model": provider.model,
-                "started_at": started_at,
-                "failed_at": utc_now(),
-                "duration_ms": duration_ms,
-                "prompt_fingerprint": prompt_fp,
-                "failure": str(exc),
-                "usage_custody": usage["custody"],
-                "attempted": True,
-            }
-            if isinstance(exc, ValueError):
-                failed_artifact["rejection_reason"] = str(exc)
-            if usage["usage"]:
-                failed_artifact["provider_usage"] = usage["usage"]
-            if isinstance(usage.get("json_custody"), dict):
-                failed_artifact["json_custody"] = usage["json_custody"]
+            failed_artifact = _failed_role_artifact(
+                provider, role, exc, before=before,
+                call_index=len(_cycle_paid_artifacts(cycle)) + 1,
+                started_at=started_at,
+                duration_ms=round((time.monotonic() - started) * 1000),
+                prompt_fingerprint=prompt_fp,
+            )
+            failed_artifact["invocation_key"] = invocation_key
             cycle["rejected_artifacts"].append(failed_artifact)
             cycle["provider_usage"] = _cognition_usage_summary(
                 provider, _cycle_paid_artifacts(cycle)
@@ -3574,6 +3638,7 @@ def run_micro_cycle(
     palamedes_module: Any,
     context: str,
     cycle_store: CognitionCycleStore,
+    budget: Optional[Dict[str, Any]] = None,
     progress: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
     """Compile one bounded mission with at most one schema-repair call."""
@@ -3582,6 +3647,7 @@ def run_micro_cycle(
     cycle_id = f"cycle-{_fingerprint(seed)[:12]}"
     existing_path = cycle_store.path(cycle_id)
     existing = cycle_store.load(cycle_id) if existing_path.is_file() else None
+    budget = _cycle_budget_for_resume(existing, budget)
     cycle = {
         "cognition_cycle_version": "palamedes-cognition-cycle/1",
         "cognition_cycle_id": cycle_id,
@@ -3600,6 +3666,9 @@ def run_micro_cycle(
         "selection_authority_role": "mission_compiler",
         "outcome_analyst_runs_before_outcome": False,
     }
+    if budget is not None:
+        cycle["budget"] = dict(budget)
+    _record_cycle_budget_accounting(cycle, budget, progress=progress)
     cycle_store.save(cycle)
     system = (
         "You are the bounded micro-mission compiler inside Palamedes. Return exactly "
@@ -3627,15 +3696,41 @@ def run_micro_cycle(
                 + json.dumps(plan_context, ensure_ascii=False)
                 + (f"\n\nPrevious schema error to repair without changing scope:\n{validation_error}" if validation_error else "")
             )
-            started_at = utc_now()
-            started = time.monotonic()
+            try:
+                _check_cycle_budget(cycle, budget, "mission_compiler")
+            except ValueError as exc:
+                cycle.update(status="failed", failure=str(exc), failed_at=utc_now(),
+                             live_model_call_count=fresh_calls)
+                cycle["provider_usage"] = _cognition_usage_summary(provider, _cycle_paid_artifacts(cycle))
+                cycle_store.save(cycle)
+                raise
             if progress:
+                if attempt:
+                    progress(f"[{cycle_id}] mission_compiler schema validation failed; retrying once")
                 progress(
                     f"[{cycle_id}] mission_compiler call {attempt + 1}/2 started"
                 )
-            raw_contract = _provider_json(provider, system=system, prompt=prompt)
-            duration_ms = round((time.monotonic() - started) * 1000)
+            started_at = utc_now()
+            started = time.monotonic()
+            before = _usage_before_call(provider)
             fresh_calls += 1
+            try:
+                raw_contract = _provider_json(provider, system=system, prompt=prompt)
+            except Exception as exc:
+                cycle["rejected_artifacts"].append(_failed_role_artifact(
+                    provider, "mission_compiler", exc, before=before,
+                    call_index=len(_cycle_paid_artifacts(cycle)) + 1,
+                    started_at=started_at,
+                    duration_ms=round((time.monotonic() - started) * 1000),
+                    prompt_fingerprint=hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+                ))
+                cycle.update(status="failed", failure=str(exc), failed_at=utc_now(),
+                             live_model_call_count=fresh_calls)
+                cycle["provider_usage"] = _cognition_usage_summary(provider, _cycle_paid_artifacts(cycle))
+                _record_cycle_budget_accounting(cycle, budget, progress=progress)
+                cycle_store.save(cycle)
+                raise
+            duration_ms = round((time.monotonic() - started) * 1000)
             artifact = _role_artifact(
                 role="mission_compiler",
                 call_index=attempt + 1,
@@ -3650,12 +3745,13 @@ def run_micro_cycle(
             cycle["provider_usage"] = _cognition_usage_summary(
                 provider, _cycle_paid_artifacts(cycle)
             )
+            _record_cycle_budget_accounting(cycle, budget, progress=progress)
             cycle_store.save(cycle)
             if progress:
                 progress(
                     f"[{cycle_id}] mission_compiler call {attempt + 1}/2 completed "
                     f"in {duration_ms}ms · tokens="
-                    f"{artifact.get('provider_usage', {}).get('total_tokens', 'unmetered')}"
+                    f"{_progress_tokens(artifact.get('provider_usage'))}"
                 )
         try:
             contract = validate_mission_draft(raw_contract)
@@ -3677,11 +3773,6 @@ def run_micro_cycle(
                 cycle["live_model_call_count"] = fresh_calls
                 cycle_store.save(cycle)
                 raise
-            if progress:
-                progress(
-                    f"[{cycle_id}] mission_compiler schema validation failed; "
-                    "retrying once"
-                )
     contract["cognition_cycle_id"] = cycle_id
     contract["causal_role"] = "constrained"
     contract["decision_scope"] = "tactical_bounded"
@@ -8160,6 +8251,7 @@ def run_chat(
                         palamedes_module=palamedes_module,
                         context=grounded_context,
                         cycle_store=cognition_store,
+                        budget=cycle_budget,
                         progress=lambda message: (
                             output.write(message + "\n"), output.flush()
                         ),

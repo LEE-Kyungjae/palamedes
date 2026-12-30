@@ -85,6 +85,47 @@ def _tree_size(root: Path) -> int:
     return total
 
 
+def _latest_cycle_usage(usage: Any) -> Dict[str, Any]:
+    """Recompute from per-call reports when available, including old cycles."""
+    from palamedes_sdk.token_usage import normalize_token_usage, summarize_token_usage
+
+    if not isinstance(usage, dict):
+        usage = {}
+    roles = usage.get("roles")
+    calls = usage.get("attempted_calls")
+    if type(calls) is not int or calls < 0:
+        calls = len(roles) if isinstance(roles, list) else 0
+    if isinstance(roles, list) and len(roles) == calls:
+        counts = summarize_token_usage(
+            row.get("usage") if isinstance(row, dict) else None for row in roles
+        )
+        known, total = counts["known_tokens"], counts["total_tokens"]
+    else:
+        # Older summaries only saved column sums. The two sides could
+        # describe different calls and cannot establish a complete total.
+        totals = usage.get("totals")
+        numbers = normalize_token_usage(totals)
+        total = numbers.get("total_tokens")
+        known = total
+        if known is None:
+            known = numbers.get("input_tokens", numbers.get("output_tokens"))
+        explicit = totals.get("total_tokens") if isinstance(totals, dict) else None
+        if not calls and not numbers:
+            known = total = 0
+        elif usage.get("unmetered_calls") or (
+            calls > 1 and (type(explicit) is not int or explicit < 0)
+        ):
+            total = None
+    return {"provider_calls": calls, "tokens": total, "known_tokens": known}
+
+
+def _cycle_token_display(cycle: Dict[str, Any]) -> str:
+    if cycle.get("tokens") is not None:
+        return str(cycle["tokens"])
+    known = cycle.get("known_tokens")
+    return "—" if known is None else f"≥{known}"
+
+
 def build_operations_board(state_dir: Path) -> Dict[str, Any]:
     mission_root = state_dir / "missions"
     lifecycle = reconcile_lifecycle(mission_root)
@@ -98,7 +139,6 @@ def build_operations_board(state_dir: Path) -> Dict[str, Any]:
         default={},
     )
     latest_usage = latest_cycle.get("provider_usage", {})
-    totals = latest_usage.get("totals", {}) if isinstance(latest_usage, dict) else {}
     state_counts: Dict[str, int] = {}
     for item in lifecycle["items"]:
         state = str(item.get("projected_state", "unknown"))
@@ -218,8 +258,7 @@ def build_operations_board(state_dir: Path) -> Dict[str, Any]:
             "cycle_id": latest_cycle.get("cognition_cycle_id", ""),
             "mode": latest_cycle.get("cycle_mode", "legacy-or-component"),
             "status": latest_cycle.get("status", ""),
-            "provider_calls": latest_usage.get("attempted_calls", 0) if isinstance(latest_usage, dict) else 0,
-            "tokens": totals.get("total_tokens", 0) if isinstance(totals, dict) else 0,
+            **_latest_cycle_usage(latest_usage),
         },
         "storage": {
             "state_bytes": _tree_size(state_dir),
@@ -428,7 +467,7 @@ def render_cli(snapshot: Dict[str, Any]) -> str:
         f"stale:{evidence.get('stale', 0)} misaligned:{evidence.get('misaligned', 0)}",
         f"  latest_cycle={latest_cycle.get('cycle_id') or '-'} "
         f"mode={latest_cycle.get('mode') or '-'} calls={latest_cycle.get('provider_calls', 0)} "
-        f"tokens={latest_cycle.get('tokens', 0)}",
+        f"tokens={_cycle_token_display(latest_cycle)}",
         f"  next_decisions={len(board.get('next_decisions', []))}",
         f"  storage=logical:{storage.get('logical_bytes', 0)} "
         f"unique:{storage.get('unique_content_bytes', 0)} "
@@ -462,7 +501,7 @@ h1{margin:0;font-size:30px}.muted{color:var(--muted)}#cards{display:grid;grid-te
 let data={events:[],summary:{}}, active='all', signature='';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function draw(){const b=data.operations_board||{}, lifecycle=b.lifecycle||{}, evidence=b.evidence||{}, cycle=b.latest_cycle||{}, storage=b.storage||{}, decisions=b.next_decisions||[];
-board.innerHTML=`<div class=board-grid><div class=card><span class=muted>Active missions</span><b>${(b.missions?.active||[]).length}</b></div><div class=card><span class=muted>Lifecycle conflicts</span><b>${lifecycle.conflicts||0}</b></div><div class=card><span class=muted>Evidence stale / misaligned</span><b>${evidence.stale||0} / ${evidence.misaligned||0}</b></div><div class=card><span class=muted>Latest cycle calls / tokens</span><b>${cycle.provider_calls||0} / ${cycle.tokens||0}</b></div><div class=card><span class=muted>Duplicate reclaimable bytes</span><b>${storage.duplicate_reclaimable_bytes||0}</b></div></div><h2 class=section-title>Next decisions</h2>${decisions.map(d=>`<div class=decision><b>${esc(d.kind)}</b> · ${esc(d.id||'-')}<div class=muted>${esc(d.summary)}</div></div>`).join('')||'<p class=muted>No pending decisions.</p>'}`;
+board.innerHTML=`<div class=board-grid><div class=card><span class=muted>Active missions</span><b>${(b.missions?.active||[]).length}</b></div><div class=card><span class=muted>Lifecycle conflicts</span><b>${lifecycle.conflicts||0}</b></div><div class=card><span class=muted>Evidence stale / misaligned</span><b>${evidence.stale||0} / ${evidence.misaligned||0}</b></div><div class=card><span class=muted>Latest cycle calls / tokens</span><b>${esc(cycle.provider_calls??0)} / ${esc(cycle.tokens??(cycle.known_tokens==null?"—":"≥"+cycle.known_tokens))}</b></div><div class=card><span class=muted>Duplicate reclaimable bytes</span><b>${storage.duplicate_reclaimable_bytes||0}</b></div></div><h2 class=section-title>Next decisions</h2>${decisions.map(d=>`<div class=decision><b>${esc(d.kind)}</b> · ${esc(d.id||'-')}<div class=muted>${esc(d.summary)}</div></div>`).join('')||'<p class=muted>No pending decisions.</p>'}`;
 cards.innerHTML=Object.entries(data.summary).map(([k,v])=>`<div class=card><span class=muted>${esc(k)}</span><b>${v}</b></div>`).join('');
 const kinds=['all',...new Set(data.events.map(e=>e.kind))];filters.innerHTML=kinds.map(k=>`<button class="${k===active?'on':''}" data-k="${k}">${k}</button>`).join('');
 filters.querySelectorAll('button').forEach(b=>b.onclick=()=>{active=b.dataset.k;draw()});
