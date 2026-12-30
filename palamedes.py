@@ -3684,23 +3684,38 @@ def _team_payload(args: argparse.Namespace) -> Dict[str, Any]:
     return payload
 
 
-def team_cognition_store(path: Path) -> Any:
-    """Load the packaged team ledger, with a source-checkout fallback."""
+def _team_cognition_module() -> Any:
+    """Load the ledger and its conflict type from the same implementation."""
     try:
-        from palamedes_sdk._team_cognition import TeamCognitionStore
+        import palamedes_sdk._team_cognition as team
     except ModuleNotFoundError as exc:
         if exc.name != "palamedes_sdk._team_cognition":
             raise
         agents_src = CODE_ROOT / "scaffolds" / "palamedes_agents" / "src"
         if agents_src.is_dir() and str(agents_src) not in sys.path:
             sys.path.insert(0, str(agents_src))
-        from palamedes_agents.team_cognition import TeamCognitionStore
+        import palamedes_agents.team_cognition as team
+    return team
 
-    return TeamCognitionStore(path)
+
+def team_cognition_store(path: Path) -> Any:
+    """Load the packaged team ledger, with a source-checkout fallback."""
+    return _team_cognition_module().TeamCognitionStore(path)
 
 
 def cmd_team(args: argparse.Namespace) -> None:
-    store = team_cognition_store(Path(args.state).expanduser())
+    team = _team_cognition_module()
+    store = team.TeamCognitionStore(Path(args.state).expanduser())
+    try:
+        result = _run_team_action(args, store)
+    except team.TeamCognitionConflict as exc:
+        # Identifiers can contain line breaks or terminal controls.
+        reason = "".join(ch if ch.isprintable() else repr(ch)[1:-1] for ch in str(exc))
+        raise ValueError(reason) from None
+    print(json.dumps({"ok": True, "type": f"team_{args.team_action}", **result}, indent=2, ensure_ascii=False))
+
+
+def _run_team_action(args: argparse.Namespace, store: Any) -> Dict[str, Any]:
     expected = args.expected_world_version
     if args.team_action == "snapshot":
         result = {"state": store.snapshot()}
@@ -3768,7 +3783,7 @@ def cmd_team(args: argparse.Namespace) -> None:
         )
     else:  # pragma: no cover - argparse constrains this
         raise ValueError(f"unsupported team action: {args.team_action}")
-    print(json.dumps({"ok": True, "type": f"team_{args.team_action}", **result}, indent=2, ensure_ascii=False))
+    return result
 
 
 def _add_prompt_options(parser: argparse.ArgumentParser) -> None:
