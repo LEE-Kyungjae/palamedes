@@ -11,7 +11,7 @@ from palamedes_observe import fingerprint
 from palamedes_planning_brief import generate_planning_brief, preview_planning_prompt, verify_planning_generation
 from palamedes_sdk.capture_reference import capture_for_quant
 from palamedes_sdk.context_binding import context_binding
-from palamedes_sdk.evidence_modules import collection_module, quant_module
+from palamedes_sdk.evidence_modules import capture_to_quant, collection_module, quant_module
 from palamedes_sdk.expert_review import ModuleReview, prepare_module_prompt, preview_module_prompt, verify_module_prompt
 from palamedes_sdk.modules import Observation, SourcePolicy, run_module
 from test_expert_prompt import RecordingProvider
@@ -70,7 +70,7 @@ class PreviewHostTests(unittest.TestCase):
         collect, convert = "Source Capture", "Point-in-Time Analysis"
 
         def review(module, request):
-            preview = preview_module_prompt(module, request, depth=2, max_calls=4)
+            preview = preview_module_prompt(module, request, depth=2, max_calls=4, module_version=module.version)
             sender = StageProvider()
             packet = prepare_module_prompt(module, request, sender, depth=2, max_calls=4, expected_preview=preview)
             self.assertEqual(sender.calls, preview["review_stages"])
@@ -79,6 +79,17 @@ class PreviewHostTests(unittest.TestCase):
 
         first, capture_preview = review(collection, collect)
         second, convert_preview = review(quant, convert)
+        # The collection version 2 here is hypothetical. Quant 2 reads curated rows without a file.
+        for before, after in ((dict(capture_preview, module_version="2"), convert_preview),
+                              (capture_preview, dict(convert_preview, module_version="2"))):
+            with self.assertRaisesRegex(ValueError, "expected preview"):
+                capture_to_quant(
+                    host.capture, host.artifact, host.row, cutoff=host.cutoff, verify_link=source.link,
+                    from_capture=DataGroundEvidenceAdapter.from_capture, record=host.records.append,
+                    stored_artifact=source.check, collection_review=ModuleReview(collect, first, before),
+                    quant_review=ModuleReview(convert, second, after),
+                )
+        self.assertEqual(host.records, [])
         source.link.assert_not_called()
         source.read.assert_not_called()
         rejected = []

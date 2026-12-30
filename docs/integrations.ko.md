@@ -779,10 +779,23 @@ Python에서는 `preview_planning_prompt`에 `resume_review`와 `provider`를 �
 
 ### 다른 모듈에서 전문 기법 검토하기
 
-수집과 Quant에서는 `preview_module_prompt(module, request, depth=2, resume=saved[-1])`로
-검토 기록을 확인합니다. CLI에서는 `--resume-review`와 함께 원래 모듈의
-`--module-version`을 지정하세요. 예를 들어 메타데이터를 사용한 Quant 2 검토라면
-`--module quant --module-version 2`를 씁니다. 요청 파일의 마지막 줄바꿈도 원문에 포함됩니다.
+수집, Quant, 사용자 모듈의 새 검토에 사용할 버전을 정했다면 미리보기에
+`--module-version`을 지정하세요. 아래 예제에서 Quant 3은 저장 파일을 검사합니다.
+선별한 행만 전달하면 Quant 2를 사용합니다.
+
+```sh
+python3 -m palamedes prompt-preview --module quant --module-version 3 --expert-depth 2 --request-file request.txt
+```
+
+명령은 호스트에 접속하지 않고 지정한 버전을 `module_version`에 기록합니다.
+검토를 시작할 때와 결과를 적용할 때 이 미리보기를 `expected_preview`로 넘기세요.
+호스트가 다른 버전이면 검토 호출 전에 멈춥니다. 버전을 지정하지 않은 기존 미리보기도
+그대로 사용할 수 있습니다. Planning에 들어오는 근거의 버전은 `--evidence-from`으로 지정합니다.
+
+검토를 재개할 때는 `--resume-review`와 원래 모듈의 `--module-version`이 모두 필요합니다.
+SDK에서는 `preview_module_prompt(module, request, depth=2, resume=saved[-1])`로
+확인합니다. 재개용 미리보기는 기존대로 중단 기록을 통해 버전을 확인합니다.
+요청 파일의 마지막 줄바꿈도 원문에 포함됩니다.
 
 호스트가 공유해도 되는 요청문과 `invoke(stage, payload)` 함수를 준비합니다. 함수는
 각 단계에 새 문맥을 사용하고 JSON 객체를 반환합니다. `verify_link`, `capture`,
@@ -796,7 +809,7 @@ from palamedes_sdk.modules import run_module
 module = collection_module(verify_link)
 request = "Check the Source Capture."
 saved, receipts = [], []
-preview = preview_module_prompt(module, request, depth=2, max_calls=6)
+preview = preview_module_prompt(module, request, depth=2, max_calls=6, module_version="1")
 packet = prepare_module_prompt(module, request, invoke, depth=2, max_calls=6,
                                expected_preview=preview, checkpoint=saved.append)
 outcome = run_module(module, request, {"capture": capture, "artifact": artifact},

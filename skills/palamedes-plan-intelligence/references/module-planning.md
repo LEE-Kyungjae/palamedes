@@ -10,9 +10,11 @@ Use `--mission` for the selected mission or planner handoff, especially when exc
 
 ```sh
 python3 -m palamedes prompt-preview --mission mission.json --bind-inputs
-python3 -m palamedes prompt-preview --module quant --request-file request.txt
-python3 -m palamedes prompt-preview --module collection --request-file request.txt
+python3 -m palamedes prompt-preview --module quant --module-version 3 --request-file request.txt --expert-depth 2
+python3 -m palamedes prompt-preview --module collection --module-version 1 --request-file request.txt --expert-depth 2
 ```
+
+The examples use Quant 3 for stored files and collection 1. Use Quant 2 for curated rows. Check the host's version before choosing. The CLI records your selection without contacting the host. Pass the saved preview as `expected_preview` when preparing and applying the review. A version mismatch stops the review before a model call. On resume, supply the original module version and the checkpoint. For Planning, use `--evidence-from` to constrain incoming sources.
 
 Follow **expert-terminology** when technique choice matters. For each relevant match, connect its exact term to a concrete action, preserved constraint, source and check. Confirm applicability against the actual module version. Keep excluded items out. If nothing fits, investigate the gap without changing the user's request.
 
